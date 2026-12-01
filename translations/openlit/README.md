@@ -66,3 +66,56 @@ OpenLIT instance. Confidence is **medium**: the ClickHouse OTel schema is
 standardized and the query is straightforward SQL — higher confidence than
 the Phoenix or LangSmith packs, lower than Grafana/Datadog because we haven't
 confirmed against a real OpenLIT deployment.
+
+## Stop Everywhere queries
+
+Five more queries, one SQL file each, for the Stop Everywhere rules. Rule files are in
+[`../../rules/`](../../rules/) (`stop_*.yaml`).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `stop_incomplete` | [`stop_incomplete.sql`](stop_incomplete.sql) | no |
+| `stop_residual_activity` | [`stop_residual_activity.sql`](stop_residual_activity.sql) | no |
+| `stop_hook_already_disabled` | [`stop_hook_already_disabled.sql`](stop_hook_already_disabled.sql) | yes |
+| `stop_slow` | [`stop_slow.sql`](stop_slow.sql) | yes |
+| `stop_goal_blocked_correlation` | [`stop_goal_blocked_correlation.sql`](stop_goal_blocked_correlation.sql) | yes |
+
+Reading rules shared by all five:
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text (`toFloat64OrZero`).
+- The data is one span per stop command and one per PEP result. The stopped agent is
+  `SpanAttributes['gen_ai.agent.id']`. A pending PEP that later acks is a **new** span, so the
+  queries take the **latest** status per (command, PEP, agent) with `argMax(..., Timestamp)`.
+- Thresholds are in the `WITH` line at the top of each file, with the rule's default
+  (`pending_max_age_s` 300, `window_s` 600, `grace_s` 5, `pep_max_s` 10, `overall_max_s` 30, `correlate_window_s`
+  3600, `lookback_s` 86400). Edit that line; nothing else needs to change.
+- `lookback_s` bounds how far back a query reads. A PEP that stayed pending longer than that is
+  not seen, so keep it well above `pending_max_age_s`.
+
+`stop_residual_activity` does not need a flag from the stopped agent: a stop is confirmed for an
+agent when every PEP's latest status is `acked`, and any later `invoke_agent`, `chat`,
+`execute_tool` or `text_completion` span of that `gen_ai.agent.id` (more than `grace_s` after) is
+residual, but only if it starts within `window_s` (default 10 min) of confirmation. Spans that
+carry a stop command id are the stop's own machinery and are ignored. The rule stays silent after
+`trustabl.stop.resumed`; if the Console does not emit it, activity after a legitimate resume still
+fires, but only inside that window.
+
+`stop_incomplete` also fires on an already-disabled hook (failed or pending), so it still pages
+while `stop_hook_already_disabled` (which needs the proposed `pep_reason`) is shadow.
+
+`stop_goal_blocked_correlation` reads `trustabl.goal_blocked`, which nothing emits yet; it fires on
+nothing in a real deployment today.
+
+### Testing
+
+```bash
+pip install chdb
+python3 translations/openlit/tests/run_stop_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule, and
+checks that each query returns exactly the commands that must fire: fire cases, silent cases and
+boundary cases (a duration exactly at the threshold, activity inside the grace period, a PEP that
+acked after pending, activity after a resume). Exit 0 when all five behave.
+

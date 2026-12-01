@@ -1,0 +1,37 @@
+# trustabl.stop_goal_blocked_correlation
+#
+# Stop Everywhere rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Stop Everywhere
+# brief, section 7 ("Correlate with goal_blocked and identity-ceiling events"). Only the goal_blocked
+# half is built: identity-ceiling events have no label in the collection to read here yet.
+#
+# SHADOW, and it will fire on nothing in a real deployment today: nothing emits
+# trustabl.goal_blocked (a collection label, section 2.1, not yet in the attribute spec; it is in
+# scripts/otel-names-allowlist.txt). Fires on an agent with a stop command when that agent had a
+# span with goal_blocked=true in the correlate_window_s seconds BEFORE the stop was first reported
+# for it. A correlation to review, not an alert.
+
+id: trustabl.stop_goal_blocked_correlation
+title: A stopped agent had been unable to reach its goal shortly before the stop
+severity: low
+fix_class: stop.review_goal_blocked
+
+params:
+  correlate_window_s:
+    default: 3600
+    description: Seconds before the stop within which a goal_blocked span still counts.
+
+when:
+  span: any
+  window: correlate_window_s_before_stop
+  condition:
+    all:
+      - field: trustabl.goal_blocked
+        eq: true
+      - precedes_stop_of: gen_ai.agent.id
+
+evidence:
+  - trustabl.stop.command_id
+  - trustabl.goal_blocked
+  - gen_ai.agent.id
+
+shadow: true

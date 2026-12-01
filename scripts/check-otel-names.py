@@ -84,6 +84,10 @@ ENUM_FOR = {
     "trustabl.exit_reason": "exit_reason",
     "trustabl.policy.binding.type": "binding_type",
     "trustabl.policy.binding.source": "binding_source",
+    "trustabl.stop.scope": "stop_scope",
+    "trustabl.stop.pep_status": "stop_pep_status",
+    "trustabl.pep": "pep",
+    "trustabl.stop.pep_reason": "stop_pep_reason",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
@@ -93,6 +97,10 @@ for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitline
     m = re.match(r"\s*enum:\s*\[(.*)\]", line)
     if m and current in ENUM_FOR:
         got = {v.strip() for v in m.group(1).split(",")}
+        if ENUM_FOR[current] not in enums:
+            problems.append(f"attribute-profile.yaml:{n}: {current} enum has no "
+                            f"'{ENUM_FOR[current]}' entry in {keys_path.name}")
+            continue
         want = set(enums[ENUM_FOR[current]])
         if got != want:
             problems.append(f"attribute-profile.yaml:{n}: {current} enum {sorted(got)} != "
