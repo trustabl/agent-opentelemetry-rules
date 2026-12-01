@@ -1,0 +1,37 @@
+# trustabl.company_policy_security_rule_in_grace
+#
+# Rule for Company Policy. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.3 'Security-rule violation inside grace'.
+#
+# SHADOW. The collection's trigger includes decision=allow, and no section-2 label carries the
+# decision; the name trustabl.decision appears only in the collection's sample alert (section 4.2),
+# with no listed producer. Until a producer exists the rule cannot tell an allowed action from a
+# blocked one. The other three conditions read collection labels. Set shadow to false once a
+# decision label is defined and emitted on the same span.
+
+id: trustabl.company_policy_security_rule_in_grace
+title: An agent is still allowed to run under a security rule that is now blocking, inside grace
+severity: critical
+fix_class: company_policy.remediate_in_grace
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.company_policy.security_rule
+        eq: true
+      - field: trustabl.company_policy.enforcement
+        eq: block
+      - field: trustabl.company_policy.grace_remaining_days
+        gt: 0
+      - field: trustabl.decision
+        eq: allow
+
+evidence:
+  - trustabl.company_policy.version
+  - trustabl.company_policy.rule_id
+  - trustabl.company_policy.grace_remaining_days
+  - trustabl.company_policy.stage
+  - gen_ai.agent.id
+
+shadow: true

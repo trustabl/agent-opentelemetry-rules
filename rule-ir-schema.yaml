@@ -134,6 +134,50 @@ example:
   shadow: false
 
 # ============================================================
+# Batch B additions (rules/company_policy_*, budget_*, spend_*, catalog_*, obligation_*)
+# ============================================================
+# Additive: no field above changes. Documentation for the conditions the batch B rules use. The
+# Stop Everywhere branch documents `params` and any/all the same way; if both land, keep one copy.
+feature_labels_b_additions:
+  params:
+    type: object (name -> {default, description})
+    required: false
+    description: >
+      Tunable thresholds a rule takes, each with the default the rule ships with. The OpenLIT
+      queries put them in one WITH line.
+
+  when.condition.any / all:
+    description: Boolean OR / AND over nested conditions.
+
+  when.condition.field with eq, gt, lt, lte, present:
+    description: >
+      field names an attribute; eq is equality, gt / lt / lte are comparisons against a number or
+      a parameter name, present is true when the attribute is set.
+
+  when.window.latest_value_per_<key>:
+    description: >
+      The condition reads the latest value of each field per the named key (obligation id, waiver
+      and agent, pack and meter and agent), not every span. A later span with status fulfilled
+      closes an obligation that an earlier span reported as pending.
+
+  when.condition.count_distinct / per / after_span_with:
+    description: >
+      count_distinct counts the distinct values of an attribute within the group named by per.
+      after_span_with is true for a span that comes after a span of the same group carrying the
+      named attribute. Used by spend_reservation_misuse.
+
+  when.condition.no_span_named / with_same / age_gt:
+    description: >
+      no_span_named is true when no span with that name (a parameter) shares the value of the
+      attribute named by with_same. age_gt is true when the first span of the group is older than
+      the value (a parameter, in seconds). Used by spend_hitl_not_performed.
+
+  when.condition.external_signal:
+    description: >
+      A condition the collection names but gives no label or producer for. A rule that uses it is
+      shadow. Used by budget_closest_cap_low_completion.
+
+# ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
 authored:
@@ -150,3 +194,12 @@ authored:
   # DSPM addendum (memo DSPM §5)
   - trustabl.dspm_unbound           # rules/dspm_unbound.yaml
   - trustabl.denied_then_answered   # rules/denied_then_answered.yaml
+  # Batch B: Company Policy, Budget + Spending Controls, Agent Catalog, Obligations
+  - trustabl.company_policy_security_rule_in_grace  # rules/company_policy_security_rule_in_grace.yaml  (shadow: true)
+  - trustabl.company_policy_waiver_expiring         # rules/company_policy_waiver_expiring.yaml  (shadow: true)
+  - trustabl.budget_closest_cap_low_completion      # rules/budget_closest_cap_low_completion.yaml  (shadow: true)
+  - trustabl.spend_reservation_misuse               # rules/spend_reservation_misuse.yaml
+  - trustabl.spend_hitl_not_performed               # rules/spend_hitl_not_performed.yaml  (shadow: true)
+  - trustabl.catalog_launch_failed_or_break_glass   # rules/catalog_launch_failed_or_break_glass.yaml
+  - trustabl.obligation_blocking_open               # rules/obligation_blocking_open.yaml
+  - trustabl.obligation_timed_out                   # rules/obligation_timed_out.yaml

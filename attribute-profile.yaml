@@ -221,3 +221,72 @@ payload_layer_3_content:
     Redacted excerpts or full gen_ai.input.messages, behind an explicit
     flag and size cap. Off by default; out of scope for this slice.
   default: off
+
+# ============================================================
+# Company Policy, Budget, Spending Controls, Agent Catalog, Obligations (batch B)
+# ============================================================
+# Emitted by the Trustabl control plane or Console on spans it already creates; the labels SDK
+# writes them (mark_company_policy, mark_budget, mark_spend, mark_catalog_launch, mark_obligation
+# and their TypeScript and Go counterparts). The agent is the official gen_ai.agent.id, not a
+# trustabl.* key. Every name and enum value is taken verbatim from sections 2.3, 2.9, 2.11 and 2.16
+# of the Trustabl OTEL Labels and Rules Complete Collection (29 Nov 2026); none is proposed. Ids,
+# hashes, enums, numbers and booleans only; no content. A reservation, obligation or waiver is
+# reported by many spans over time; rules read the latest value per id.
+feature_labels_b:
+  company_policy:
+    - {name: trustabl.company_policy.version, type: string (id), purpose: Exact live policy.}
+    - {name: trustabl.company_policy.hash, type: string (sha256 hex), purpose: Drift detection.}
+    - {name: trustabl.company_policy.rule_id, type: string (id), purpose: Which rule fired.}
+    - name: trustabl.company_policy.enforcement
+      type: enum
+      enum: [block, warn, off]
+      purpose: Hard or soft.
+    - name: trustabl.company_policy.stage
+      type: enum
+      enum: [development, production]
+      purpose: Stage-specific behavior.
+    - {name: trustabl.company_policy.grace_remaining_days, type: integer, purpose: Agents still in grace.}
+    - {name: trustabl.company_policy.waiver_id, type: string (id), purpose: Active waiver.}
+    - {name: trustabl.company_policy.security_rule, type: boolean, purpose: Urgent-remediation candidate.}
+  budget_and_spend:
+    - {name: trustabl.budget.pack_id, type: string (id), purpose: Bound template.}
+    - name: trustabl.budget.meter
+      type: enum
+      enum: [money, tokens, tool_calls, fan_out]
+      purpose: Closest ceiling family.
+    - {name: trustabl.budget.remaining_pct, type: number 0-100, purpose: Closest-cap meter.}
+    - name: trustabl.budget.response
+      type: enum
+      enum: [alert, degrade, pause_hitl, stop]
+      purpose: Template decision.
+    - {name: trustabl.spend.reservation_id, type: string (id), purpose: Ownership token.}
+    - {name: trustabl.spend.function_tag, type: string (short tag), purpose: Category.}
+    - {name: trustabl.spend.wallet_delta, type: number, purpose: Partial top-up. No currency is named.}
+    - {name: trustabl.spend.hitl_required, type: boolean, purpose: Pre-transaction review.}
+    - {name: trustabl.spend.slush_allocated, type: number, purpose: Principal daily authority.}
+    - {name: trustabl.spend.residual_returned, type: number, purpose: Residual sweep.}
+  catalog:
+    - {name: trustabl.catalog.entry_id, type: string (id), purpose: Approved binding launched.}
+    - {name: trustabl.catalog.pinned_version, type: string (id), purpose: Version actually run.}
+    - name: trustabl.catalog.grant_type
+      type: enum
+      enum: [role, personal, all_employees]
+      purpose: Why visible.
+    - name: trustabl.catalog.launch_result
+      type: enum
+      enum: [chat_ready, failed]
+      purpose: One-click outcome.
+    - {name: trustabl.catalog.break_glass, type: boolean, purpose: Emergency grant used.}
+    - {name: trustabl.catalog.chief_of_staff, type: boolean, purpose: Mediated launch.}
+  obligations:
+    - {name: trustabl.obligation.id, type: string (id), purpose: Duty instance.}
+    - name: trustabl.obligation.status
+      type: enum
+      enum: [pending, fulfilled, timed_out]
+      purpose: Lifecycle.
+    - name: trustabl.obligation.trigger
+      type: enum
+      enum: [policy_verdict, otel_rule, ceiling_hit]
+      purpose: Creation source.
+    - {name: trustabl.obligation.blocking, type: boolean, purpose: Currently gating.}
+    - {name: trustabl.obligation.evidence_hash, type: string (sha256 hex), purpose: Proof of discharge.}

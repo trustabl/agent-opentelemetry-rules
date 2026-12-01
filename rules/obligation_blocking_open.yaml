@@ -1,0 +1,37 @@
+# trustabl.obligation_blocking_open
+#
+# Rule for Obligations. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.11 'Blocking obligation open'.
+#
+# Reads collection labels only. An obligation is reported while its LATEST status is pending and
+# its latest known blocking value is true. A later span with status fulfilled or timed_out ends
+# it. min_age_s gives a new obligation time before it is reported (default 0: report at once).
+
+id: trustabl.obligation_blocking_open
+title: An obligation is gating and still pending
+severity: high
+fix_class: obligation.discharge
+
+params:
+  min_age_s:
+    default: 0
+    description: Seconds an obligation must have been pending before it is reported.
+
+when:
+  span: any
+  window: latest_status_per_obligation_id
+  condition:
+    all:
+      - field: trustabl.obligation.status
+        eq: pending
+      - field: trustabl.obligation.blocking
+        eq: true
+      - age_gt: min_age_s
+
+evidence:
+  - trustabl.obligation.id
+  - trustabl.obligation.trigger
+  - trustabl.obligation.status
+  - gen_ai.agent.id
+
+shadow: false
