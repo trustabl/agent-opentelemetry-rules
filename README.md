@@ -80,6 +80,39 @@ The Grafana translation in [`translations/grafana/`](translations/grafana/) is
 fully worked for `tool_loop`. The other eleven rules follow the same mapping;
 translating them is the next translation-pack slice.
 
+## Feature-label rules, batch A
+
+Seven rules for Graduated Containment, Sandbox Policy Assurance, Contract-Drift Alerts and Fleet
+Watch, from section 3 of the Trustabl OTEL Labels and Rules Complete Collection. They read the
+labels the SDK writes (`agent-reliability-otel-labels`, branch `feat/feature-labels-a`), which are
+sections 2.1, 2.4, 2.5 and 2.6 of the collection. The agent is `gen_ai.agent.id`. None of these
+labels is in the attribute spec yet, so they need to be accepted there before the rules ship. Each
+rule takes its thresholds as parameters with a stated default (the `params` block in the rule file;
+the OpenLIT queries put them in one `WITH` line).
+
+| Rule | Severity | Fix class | Shadow | Reads |
+|------|----------|-----------|--------|-------|
+| [`containment_hook_disabled`](rules/containment_hook_disabled.yaml) | high | `containment.restore_hooks` | no | latest `hook.status` and `containment_level` per agent |
+| [`containment_goal_blocked`](rules/containment_goal_blocked.yaml) | low | `containment.review_ceiling` | no | `goal_blocked` |
+| [`sandbox_tip_hash_mismatch`](rules/sandbox_tip_hash_mismatch.yaml) | high | `sandbox.reattest_policy` | no | latest `sandbox.tip_hash` and `sandbox.loaded_hash` per agent; `settle_s` (60) |
+| [`sandbox_prover_counterexample`](rules/sandbox_prover_counterexample.yaml) | high | `sandbox.block_promotion` | **yes** | `sandbox.prover_result`; the gate mode has no label |
+| [`drift_detected`](rules/drift_detected.yaml) | high | `drift.investigate` | no | `drift.detected`, `drift.pep` |
+| [`fleet_also_exposed`](rules/fleet_also_exposed.yaml) | high | `fleet.stop_also_exposed` | **yes** | `fleet.also_exposed`; incident severity has no label |
+| [`fleet_blacklist_active`](rules/fleet_blacklist_active.yaml) | low | `fleet.confirm_spawn_deny` | no | latest `fleet.blacklist_active` per incident |
+
+A rule that needs a signal the collection has no label for is shadow, and its query is wider than
+the rule says. `sandbox_prover_counterexample` needs the gate mode; `fleet_also_exposed` needs the
+incident severity. `rules/contract_drift.yaml` (a contract SHA changing mid-run) is a different
+rule from `drift_detected` (the explicit drift flag).
+
+The Stop Everywhere rule `stop_goal_blocked_correlation` (shadow, branch
+`feat/stop-everywhere-labels`) reads `trustabl.goal_blocked`; these labels are what emits it.
+
+OpenLIT queries for all seven are in [`translations/openlit/`](translations/openlit/) and were run
+in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, a
+fire and a silent case each (`translations/openlit/tests/run_feature_a_queries.py`). Not run
+against a live OpenLIT or a real SDK trace.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

@@ -66,3 +66,45 @@ OpenLIT instance. Confidence is **medium**: the ClickHouse OTel schema is
 standardized and the query is straightforward SQL — higher confidence than
 the Phoenix or LangSmith packs, lower than Grafana/Datadog because we haven't
 confirmed against a real OpenLIT deployment.
+
+## Batch A queries (Graduated Containment, Sandbox Assurance, Contract-Drift, Fleet Watch)
+
+Seven more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `containment_hook_disabled` | [`containment_hook_disabled.sql`](containment_hook_disabled.sql) | no |
+| `containment_goal_blocked` | [`containment_goal_blocked.sql`](containment_goal_blocked.sql) | no |
+| `sandbox_tip_hash_mismatch` | [`sandbox_tip_hash_mismatch.sql`](sandbox_tip_hash_mismatch.sql) | no |
+| `sandbox_prover_counterexample` | [`sandbox_prover_counterexample.sql`](sandbox_prover_counterexample.sql) | yes |
+| `drift_detected` | [`drift_detected.sql`](drift_detected.sql) | no |
+| `fleet_also_exposed` | [`fleet_also_exposed.sql`](fleet_also_exposed.sql) | yes |
+| `fleet_blacklist_active` | [`fleet_blacklist_active.sql`](fleet_blacklist_active.sql) | no |
+
+Reading rules shared by all seven:
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text (`toInt64OrZero`).
+- The agent is `SpanAttributes['gen_ai.agent.id']`; a span with no agent id is not attributed and
+  never fires an agent rule.
+- Thresholds are in the `WITH` line at the top of each file, with the rule's default
+  (`lookback_s` 86400; `settle_s` 60 for the tip-hash rule). Edit that line.
+- Where two labels have different emitters, the query reads the **latest** value of each per agent
+  (`argMaxIf(..., Timestamp, value != '')`), so `containment_hook_disabled` and
+  `sandbox_tip_hash_mismatch` work whether the labels are on one span or on two. A hook that was
+  disabled and later re-enabled, or a level that moved back to `discover`, does not fire.
+- `fleet_blacklist_active` and `fleet_also_exposed` read the latest value per incident.
+- The two shadow queries are wider than their rules (no gate-mode label, no severity label); see
+  the comment at the top of each file.
+
+### Testing
+
+```bash
+pip install chdb
+python3 translations/openlit/tests/run_feature_a_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule, and
+checks that each query returns exactly the agents or incidents that must fire, plus the exact
+rows: latest-value cases (re-enabled hook, level moved back, blacklist lifted and re-listed),
+rollout in progress under `settle_s`, and spans outside the lookback. Exit 0 when all seven behave.

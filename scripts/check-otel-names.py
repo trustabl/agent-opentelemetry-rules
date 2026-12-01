@@ -84,6 +84,11 @@ ENUM_FOR = {
     "trustabl.exit_reason": "exit_reason",
     "trustabl.policy.binding.type": "binding_type",
     "trustabl.policy.binding.source": "binding_source",
+    "trustabl.hook.status": "hook_status",
+    "trustabl.containment_level": "containment_level",
+    "trustabl.sandbox.proof_result": "proof_result",
+    "trustabl.sandbox.prover_result": "prover_result",
+    "trustabl.drift.pep": "drift_pep",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
