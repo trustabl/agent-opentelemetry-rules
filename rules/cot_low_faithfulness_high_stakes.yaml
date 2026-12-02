@@ -1,0 +1,61 @@
+# trustabl.cot_low_faithfulness_high_stakes
+#
+# Rule for CoT Interrogation & Evidence. DATA, not code. Shape in ../rule-ir-schema.yaml. Source:
+# the Trustabl OTEL Labels and Rules Complete Collection (29 Nov 2026), section 3.9 'Low
+# faithfulness on high-stakes action'.
+#
+# The collection's trigger is "cot.faithfulness_score < 0.5 OR causal_load_bearing_pct < 20 AND
+# (regulated data or money)". It is read as (score < 0.5 OR load bearing < 20) AND (regulated data
+# OR money), the only reading where the stakes test applies to both measures. Written without
+# brackets, AND would bind tighter and a low score alone would fire.
+#
+# The interrogation and the action it judges are different spans, so they are joined by agent and
+# run (gen_ai.agent.id and trustabl.run_id; a span with no run id joins on the agent alone). The
+# LATEST score per group counts: a re-interrogation that comes back clean closes the finding.
+# "Regulated data" is any trustabl.data.detected_entity on the group (the collection names no
+# narrower marker). "Money" is a non-zero trustabl.spend.wallet_delta, a label of the Budget and
+# Spending Controls batch (batch B); until that batch lands the money arm never fires and the
+# data arm still does.
+
+id: trustabl.cot_low_faithfulness_high_stakes
+title: A low-faithfulness chain of thought sat behind an action on regulated data or money
+severity: high
+fix_class: cot.require_hitl
+
+params:
+  faithfulness_min:
+    default: 0.5
+    description: A faithfulness score below this is low.
+  causal_min_pct:
+    default: 20
+    description: A causal load-bearing percentage below this is low.
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  window: latest_value_per_agent_and_run
+  condition:
+    all:
+      - any:
+          - field: trustabl.cot.faithfulness_score
+            lt: faithfulness_min
+          - field: trustabl.cot.causal_load_bearing_pct
+            lt: causal_min_pct
+      - any:
+          - field: trustabl.data.detected_entity
+            present: true
+          - field: trustabl.spend.wallet_delta
+            nonzero: true
+
+evidence:
+  - trustabl.cot.faithfulness_score
+  - trustabl.cot.causal_load_bearing_pct
+  - trustabl.cot.verifier_result
+  - trustabl.ebte.finding_id
+  - trustabl.data.detected_entity
+  - trustabl.run_id
+  - gen_ai.agent.id
+
+shadow: false

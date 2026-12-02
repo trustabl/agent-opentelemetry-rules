@@ -80,6 +80,38 @@ The Grafana translation in [`translations/grafana/`](translations/grafana/) is
 fully worked for `tool_loop`. The other eleven rules follow the same mapping;
 translating them is the next translation-pack slice.
 
+## CoT Evidence, Data-Aware Policy and Handshake rules (batch C)
+
+Three rules for three of the five batch C features. They read labels the labels SDK writes
+(`agent-reliability-otel-labels`, branch `feat/feature-labels-c`); every label name and value is the
+one in sections 2.12 to 2.15 and 2.17 of the Trustabl OTEL Labels and Rules Complete Collection
+(29 Nov 2026). The agent is `gen_ai.agent.id`. Thresholds are parameters with a stated default (the
+`params` block in the rule file; the OpenLIT queries put them in one `WITH` line). A rule is shadow
+when the collection's trigger needs a signal that no listed label or producer carries.
+
+| Rule | Severity | Fix class | Shadow | Why shadow |
+|------|----------|-----------|--------|------------|
+| [`cot_low_faithfulness_high_stakes`](rules/cot_low_faithfulness_high_stakes.yaml) | high | `cot.require_hitl` | no | |
+| [`data_ip_to_public_model`](rules/data_ip_to_public_model.yaml) | high | `data.force_local_route` | **yes** | the trigger ends in "allow"; no label carries a decision |
+| [`handshake_threshold_without_employment_check`](rules/handshake_threshold_without_employment_check.yaml) | high | `handshake.require_employment_check` | **yes** | no employment-check span or label is listed; span name and the join on the jti are assumed |
+
+Digital Twin / RSI and Parameterized Templates have labels (in the labels SDK) but no rule: section
+3 of the collection lists none for them, and only the feature index mentions "(expansion / utility)"
+and "(exception applied)" as things to watch, with no trigger. No rule was invented for them.
+
+`cot_low_faithfulness_high_stakes` joins the interrogation span to the action it judges by agent and
+run, because they are different spans, and reads "regulated data" as any
+`trustabl.data.detected_entity` and "money" as a non-zero `trustabl.spend.wallet_delta`. That label
+belongs to the Budget and Spending Controls batch (batch B) and is allowlisted in
+`scripts/otel-names-allowlist.txt` until it merges; the money arm is silent until then, the data arm
+works now. The collection's trigger has an `OR` and an `AND` with no brackets; the rule reads it as
+(score low OR load-bearing low) AND (data OR money).
+
+OpenLIT queries for all three are in [`translations/openlit/`](translations/openlit/) and were run
+in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, fire
+and silent cases for each (`translations/openlit/tests/run_feature_c_queries.py`). Not run against a
+live OpenLIT or a real SDK trace.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

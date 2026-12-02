@@ -66,3 +66,40 @@ OpenLIT instance. Confidence is **medium**: the ClickHouse OTel schema is
 standardized and the query is straightforward SQL — higher confidence than
 the Phoenix or LangSmith packs, lower than Grafana/Datadog because we haven't
 confirmed against a real OpenLIT deployment.
+
+## Batch C queries (CoT Evidence, Data-Aware Policy, Handshake)
+
+Three more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `cot_low_faithfulness_high_stakes` | [`cot_low_faithfulness_high_stakes.sql`](cot_low_faithfulness_high_stakes.sql) | no |
+| `data_ip_to_public_model` | [`data_ip_to_public_model.sql`](data_ip_to_public_model.sql) | yes |
+| `handshake_threshold_without_employment_check` | [`handshake_threshold_without_employment_check.sql`](handshake_threshold_without_employment_check.sql) | yes |
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text (`toFloat64OrNull` keeps a missing score
+  distinct from a score of 0).
+- `cot_low_faithfulness_high_stakes` reads the **latest** score per agent and run (`argMaxIf` by
+  `Timestamp`), so a re-interrogation that comes back clean closes the finding, and joins the
+  interrogation span to the data or money span of the same agent and run. Its money arm reads
+  `trustabl.spend.wallet_delta` from batch B; without that label only the data arm can fire.
+- Thresholds are in the `WITH` line at the top of each file with the rule's default (`lookback_s`
+  86400, `faithfulness_min` 0.5, `causal_min_pct` 20, `employment_ok_span_name` `employment_check`).
+  Edit that line only.
+- The two shadow queries read something the collection does not provide: a decision (stood in for by
+  "no protective action recorded" in `data_ip_to_public_model`, which is wider than the rule) and an
+  employment-check span (`employment_ok_span_name`, assumed, joined on the attestation jti).
+
+### Testing batch C
+
+```bash
+pip install chdb
+python3 translations/openlit/tests/run_feature_c_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule and
+checks each query returns exactly the ids that must fire: fire cases, silent cases and boundary
+cases (a score exactly at the limit, zero, a later span that closes the case, an id outside the
+lookback, a different run). It also edits the `WITH` line of two queries and checks the result
+follows. Exit 0 when everything behaves.

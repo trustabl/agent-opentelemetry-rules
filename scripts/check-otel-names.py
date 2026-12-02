@@ -84,6 +84,10 @@ ENUM_FOR = {
     "trustabl.exit_reason": "exit_reason",
     "trustabl.policy.binding.type": "binding_type",
     "trustabl.policy.binding.source": "binding_source",
+    "trustabl.cot.verifier_result": "cot_verifier_result",
+    "trustabl.data.action": "data_action",
+    "trustabl.data.routing_target": "data_routing_target",
+    "trustabl.data.source": "data_source",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
