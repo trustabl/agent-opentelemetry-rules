@@ -221,3 +221,97 @@ payload_layer_3_content:
     Redacted excerpts or full gen_ai.input.messages, behind an explicit
     flag and size cap. Off by default; out of scope for this slice.
   default: off
+
+# ============================================================
+# Agentic Identity, Admitter, Bound Estate, Collaboration, Intent Extractors (batch D)
+# ============================================================
+# Emitted by the Trustabl control plane (identity, Admitter, estate, collaboration, intent
+# extractors) or a PEP (dspm.residual_verdict, payload.type, the deciding rule) on spans it already
+# creates; the labels SDK writes them (mark_identity, mark_admission, mark_bound_estate, mark_edge,
+# mark_collaboration, mark_intent and their TypeScript and Go counterparts). The agent is the
+# official gen_ai.agent.id, not a trustabl.* agent key. Names and values are from sections 2.2, 2.8,
+# 2.10, 2.18 and 2.19 of the Trustabl OTEL Labels and Rules Complete Collection (29 Nov 2026),
+# with four renames: the collaboration contract id is trustabl.collab.contract_id (trustabl.contract_id
+# is the deployment's compiled contract) and the deciding rule is trustabl.intent.rule_id (the spec's
+# constraint id is the compiler's); the parent contract is trustabl.collab.parent_contract_id and the
+# rule provenance is trustabl.intent.rule_source (collection: parent_contract_id, rule.source).
+# The contract hash (2.19) is not emitted: the deployment writes it as
+# a resource attribute. Timestamps are integer Unix epoch seconds. Ids, hashes, enums, counts and
+# booleans only; no content.
+feature_labels_d:
+  identity:
+    - {name: trustabl.identity.delegator_id, type: string (id), purpose: The human or service principal the agent acts for.}
+    - {name: trustabl.identity.snapshot_minted_at, type: integer (epoch seconds), purpose: Freshness of the DelegationRecord.}
+    - {name: trustabl.identity.snapshot_hash, type: string (sha256 hex), purpose: Signed equals claimed check.}
+    - name: trustabl.identity.binding_kind
+      type: enum
+      enum: [okta_user, entra_agent_id, ans, ad, aws_role]
+      purpose: Which source supplied the ceiling.
+    - {name: trustabl.identity.child_within_parent, type: boolean, purpose: ReBAC lineage.}
+    - name: trustabl.identity.debt_code
+      type: enum
+      enum: [IDENTITY_STALE, IDENTITY_NEQ_RUNTIME, CEILING_UNKNOWN]
+      purpose: Explicit promotion gate.
+    - {name: trustabl.identity.ans_binding, type: boolean (true only), purpose: ANS accepted as binding.}
+    - {name: trustabl.identity.mismatch, type: boolean (true only), purpose: Runtime claim differs from the signed snapshot.}
+  admitter:
+    - name: trustabl.admit.verdict
+      type: enum
+      enum: [allow, allow_obligations, deny, escalate]
+      purpose: Admission outcome.
+    - {name: trustabl.admit.expansion_reason, type: string (id), purpose: Emergent path refused, for example joint_capability_crm_to_email.}
+    - {name: trustabl.cert.id, type: string (id), purpose: Leaf certificate.}
+    - {name: trustabl.cert.policy_hash, type: string (sha256 hex), purpose: Certificate bound to policy.}
+    - name: trustabl.session.band
+      type: enum
+      enum: [baseline, elevated]
+      purpose: Risk band.
+    - {name: trustabl.session.obligations_pending, type: integer, purpose: Unsatisfied duties.}
+    - {name: trustabl.dspm.graph_epoch, type: integer (epoch seconds), purpose: DSPM epoch pin.}
+    - name: trustabl.dspm.residual_verdict
+      type: enum
+      enum: [deny, abstain]
+      purpose: A sensor tightened a grant.
+    - name: trustabl.probe.pattern
+      type: enum
+      enum: [ceiling_probe, distributed_probe]
+      purpose: Anti-oracle signal.
+    - name: trustabl.payload.type
+      type: enum
+      enum: [handle, predicate-result, raw]
+      purpose: Data-minimization enforcement.
+  bound_estate:
+    - {name: trustabl.bind.id, type: string (id), purpose: Estate primary key.}
+    - {name: trustabl.bind.policy_hash, type: string (sha256 hex), purpose: Accepted pack.}
+    - name: trustabl.bind.cert_status
+      type: enum
+      enum: [yes, no]
+      purpose: Can have sessions.
+    - name: trustabl.bind.budget_band
+      type: enum
+      enum: [ok, warn80, cap]
+      purpose: Partner-safe band.
+    - name: trustabl.edge.type
+      type: enum
+      enum: [session, refused, shared_store, spawn]
+      purpose: Graph edge.
+    - {name: trustabl.edge.expansion_reason, type: string (id), purpose: Refuse reason.}
+  collaboration:
+    - {name: trustabl.collab.contract_id, type: string (id), purpose: The collaboration contract (renamed from the collection's contract_id).}
+    - {name: trustabl.collab.parent_contract_id, type: string (id), purpose: Delegation parent.}
+    - {name: trustabl.message_type, type: string (token), purpose: Protocol message such as WorkPacket, TaskAssign or Settle.}
+    - {name: trustabl.data_class, type: string (token), purpose: Enforced class such as insight or structured_artifact.}
+    - {name: trustabl.visibility_scope, type: string (token), purpose: Result filter.}
+    - {name: trustabl.task_id, type: string (id), purpose: Action item.}
+    - {name: trustabl.goal_id, type: string (id), purpose: Initiator objective.}
+    - {name: trustabl.subagent, type: boolean (true only), purpose: Spawned under a parent.}
+    - {name: trustabl.assessment_id, type: string (id), purpose: Post-completion review.}
+  intent_extractors:
+    - {name: trustabl.intent.rule_id, type: string (id), purpose: The rule that decided (renamed from the collection's rule.id).}
+    - name: trustabl.intent.rule_source
+      type: enum
+      enum: [config, observed, owner, baseline, analyzer]
+      purpose: Provenance.
+    - {name: trustabl.task_profile, type: string (token), purpose: Narrowing profile such as repo-work@2.}
+    - {name: trustabl.enforcement.strength, type: integer, purpose: Sandbox versus in-place.}
+    - {name: trustabl.extractor.version, type: string (name and version), purpose: Reproducibility.}

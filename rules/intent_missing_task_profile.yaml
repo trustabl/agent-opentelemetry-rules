@@ -1,0 +1,29 @@
+# trustabl.intent_missing_task_profile
+#
+# Rule for Intent Extractors. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.14 'Missing task profile on general-purpose agent'.
+#
+# SHADOW. The collection's trigger is "general-purpose agent AND task_profile absent". No label
+# says an agent is general-purpose, so the first condition is an external signal. Absence of
+# trustabl.task_profile is readable. Set shadow to false once a producer emits an agent-kind
+# label. Action in the collection: apply the most restrictive profile.
+
+id: trustabl.intent_missing_task_profile
+title: A general-purpose agent has no task profile
+severity: medium
+fix_class: intent.apply_restrictive_profile
+
+when:
+  span: any
+  condition:
+    all:
+      - external_signal: general_purpose_agent
+      - field: trustabl.task_profile
+        present: false
+
+evidence:
+  - trustabl.task_profile
+  - trustabl.enforcement.strength
+  - gen_ai.agent.id
+
+shadow: true

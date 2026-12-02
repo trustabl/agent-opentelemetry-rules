@@ -1,0 +1,35 @@
+# trustabl.identity_mismatch_or_stale_in_production
+#
+# Rule for Agentic Identity. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.2 'Identity mismatch or stale on production'.
+#
+# SHADOW. The collection's trigger is "debt_code contains IDENTITY_NEQ_RUNTIME or IDENTITY_STALE
+# AND stage = production". No identity label carries the stage. The only stage label in the
+# collection is trustabl.company_policy.stage (section 2.3, Company Policy), which is added by
+# batch B (branch feat/feature-labels-b) and is NOT on main. The query reads that label. Until
+# batch B merges the name is not defined in the labels spec (allowlisted here), and until a span
+# carries both labels the rule cannot fire. Set shadow to false once batch B has merged and the
+# control plane emits the stage on the same span as the debt code.
+
+id: trustabl.identity_mismatch_or_stale_in_production
+title: A production agent's identity is stale or differs from the signed snapshot
+severity: critical
+fix_class: identity.block_promotion
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.identity.debt_code
+        in: [IDENTITY_STALE, IDENTITY_NEQ_RUNTIME]
+      - field: trustabl.company_policy.stage
+        eq: production
+
+evidence:
+  - trustabl.identity.debt_code
+  - trustabl.identity.snapshot_hash
+  - trustabl.identity.snapshot_minted_at
+  - trustabl.identity.mismatch
+  - gen_ai.agent.id
+
+shadow: true

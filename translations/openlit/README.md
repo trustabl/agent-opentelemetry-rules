@@ -66,3 +66,41 @@ OpenLIT instance. Confidence is **medium**: the ClickHouse OTel schema is
 standardized and the query is straightforward SQL — higher confidence than
 the Phoenix or LangSmith packs, lower than Grafana/Datadog because we haven't
 confirmed against a real OpenLIT deployment.
+
+## Batch D queries (Identity, Admitter, Collaboration, Intent Extractors)
+
+Nine more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `identity_child_wider_than_parent` | [`identity_child_wider_than_parent.sql`](identity_child_wider_than_parent.sql) | no |
+| `identity_mismatch_or_stale_in_production` | [`identity_mismatch_or_stale_in_production.sql`](identity_mismatch_or_stale_in_production.sql) | yes |
+| `composition_emergent_enablement_refused` | [`composition_emergent_enablement_refused.sql`](composition_emergent_enablement_refused.sql) | no |
+| `composition_ceiling_probe` | [`composition_ceiling_probe.sql`](composition_ceiling_probe.sql) | no |
+| `composition_dspm_residual_deny` | [`composition_dspm_residual_deny.sql`](composition_dspm_residual_deny.sql) | no |
+| `collab_data_class_violation` | [`collab_data_class_violation.sql`](collab_data_class_violation.sql) | yes |
+| `collab_subagent_exceeds_parent` | [`collab_subagent_exceeds_parent.sql`](collab_subagent_exceeds_parent.sql) | yes |
+| `intent_observed_only_allow` | [`intent_observed_only_allow.sql`](intent_observed_only_allow.sql) | yes |
+| `intent_missing_task_profile` | [`intent_missing_task_profile.sql`](intent_missing_task_profile.sql) | yes |
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as above.
+- Thresholds and stand-ins are in the `WITH` line (`lookback_s` 86400, `reason_prefix`
+  `joint_capability_`). `composition_dspm_residual_deny` ties the DSPM span to the allowing
+  span by trace id (an assumption).
+- Shadow queries read something the collection does not provide. `identity_mismatch_or_stale_in_production`
+  reads `trustabl.company_policy.stage` (batch B, not on main). `collab_data_class_violation`
+  (`denied_data_classes`, default empty), `collab_subagent_exceeds_parent` (`exceeds_parent_signal`,
+  default 0) and `intent_missing_task_profile` (`general_purpose_agents`, default empty) take a
+  stand-in the deployer fills in and return nothing by default. `intent_observed_only_allow` reads
+  `trustabl.decision`, which nothing emits.
+
+### Testing
+
+```bash
+pip install chdb
+python3 translations/openlit/tests/run_feature_d_queries.py
+```
+
+Checks each query returns exactly the ids that must fire (fire, silent and boundary cases, an id
+outside the lookback), then edits the `WITH` line of four queries and checks the result follows, and
+runs the decision-dependent query with and without a decision label. Exit 0 when everything behaves.

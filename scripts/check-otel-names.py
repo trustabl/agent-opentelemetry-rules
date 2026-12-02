@@ -84,6 +84,17 @@ ENUM_FOR = {
     "trustabl.exit_reason": "exit_reason",
     "trustabl.policy.binding.type": "binding_type",
     "trustabl.policy.binding.source": "binding_source",
+    "trustabl.identity.binding_kind": "identity_binding_kind",
+    "trustabl.identity.debt_code": "identity_debt_code",
+    "trustabl.admit.verdict": "admit_verdict",
+    "trustabl.session.band": "session_band",
+    "trustabl.dspm.residual_verdict": "dspm_residual_verdict",
+    "trustabl.probe.pattern": "probe_pattern",
+    "trustabl.payload.type": "payload_type",
+    "trustabl.bind.cert_status": "bind_cert_status",
+    "trustabl.bind.budget_band": "bind_budget_band",
+    "trustabl.edge.type": "edge_type",
+    "trustabl.intent.rule_source": "rule_source",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):

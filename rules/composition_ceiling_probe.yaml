@@ -1,0 +1,27 @@
+# trustabl.composition_ceiling_probe
+#
+# Rule for Compositional Risk / Admitter. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.6 'Ceiling-probe pattern'.
+#
+# Reads collection labels only. Fires on a span whose trustabl.probe.pattern is ceiling_probe or
+# distributed_probe: the Admitter saw a caller feeling for the edge of its ceiling. Action in the
+# collection: raise the band, shorten the lease, cool down.
+
+id: trustabl.composition_ceiling_probe
+title: A caller is probing the ceiling
+severity: high
+fix_class: composition.raise_band
+
+when:
+  span: any
+  condition:
+    field: trustabl.probe.pattern
+    in: [ceiling_probe, distributed_probe]
+
+evidence:
+  - trustabl.probe.pattern
+  - trustabl.session.band
+  - trustabl.cert.id
+  - gen_ai.agent.id
+
+shadow: false

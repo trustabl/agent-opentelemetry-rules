@@ -80,6 +80,39 @@ The Grafana translation in [`translations/grafana/`](translations/grafana/) is
 fully worked for `tool_loop`. The other eleven rules follow the same mapping;
 translating them is the next translation-pack slice.
 
+## Identity, Admitter, Collaboration and Intent rules (batch D)
+
+Nine rules for four control-plane features (Bound Estate adds labels but no rule, see below). They
+read labels the labels SDK writes (`agent-reliability-otel-labels`, branch `feat/feature-labels-d`);
+names and values are those of sections 2.2, 2.8, 2.10, 2.18 and 2.19 of the Trustabl OTEL Labels and
+Rules Complete Collection (29 Nov 2026), with four renames: `trustabl.collab.contract_id` (the
+collection's `contract_id`, which the spec keeps for the deployment's contract),
+`trustabl.collab.parent_contract_id` (`parent_contract_id`), `trustabl.intent.rule_id` (`rule.id`)
+and `trustabl.intent.rule_source` (`rule.source`). The agent is `gen_ai.agent.id`. Thresholds
+are parameters with a stated default (the `WITH` line of the OpenLIT query).
+
+| Rule | Severity | Fix class | Shadow | Why shadow |
+|------|----------|-----------|--------|------------|
+| [`identity_child_wider_than_parent`](rules/identity_child_wider_than_parent.yaml) | high | `identity.recompile_child` | no | |
+| [`identity_mismatch_or_stale_in_production`](rules/identity_mismatch_or_stale_in_production.yaml) | critical | `identity.block_promotion` | **yes** | the stage label is `trustabl.company_policy.stage` from batch B, not on main |
+| [`composition_emergent_enablement_refused`](rules/composition_emergent_enablement_refused.yaml) | high | `composition.ticket_pair` | no | |
+| [`composition_ceiling_probe`](rules/composition_ceiling_probe.yaml) | high | `composition.raise_band` | no | |
+| [`composition_dspm_residual_deny`](rules/composition_dspm_residual_deny.yaml) | low | `composition.raise_edge_evidence` | no | "allowed path" is read as same trace |
+| [`collab_data_class_violation`](rules/collab_data_class_violation.yaml) | high | `collab.reject_packet` | **yes** | no label for the classes a contract denies |
+| [`collab_subagent_exceeds_parent`](rules/collab_subagent_exceeds_parent.yaml) | high | `collab.deny_subagent` | **yes** | no label for the parent's limits |
+| [`intent_observed_only_allow`](rules/intent_observed_only_allow.yaml) | medium | `intent.convert_to_ask` | **yes** | needs a decision; no label carries it |
+| [`intent_missing_task_profile`](rules/intent_missing_task_profile.yaml) | medium | `intent.apply_restrictive_profile` | **yes** | no label says an agent is general-purpose |
+
+Bound Estate (2.10): the collection's section 3 defines no rule for it (its index names "Uncertified
+session" and "Refuse cluster" without a trigger), so none is built. `trustabl.decision`, read by
+`intent_observed_only_allow`, and `trustabl.company_policy.stage` are allowlisted in
+`scripts/otel-names-allowlist.txt`; neither is a label of this batch.
+
+OpenLIT queries for all nine are in [`translations/openlit/`](translations/openlit/) and were run in
+chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, fire and
+silent cases for each (`translations/openlit/tests/run_feature_d_queries.py`). Not run against a
+live OpenLIT or a real SDK trace.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

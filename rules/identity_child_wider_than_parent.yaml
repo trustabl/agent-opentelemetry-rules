@@ -1,0 +1,27 @@
+# trustabl.identity_child_wider_than_parent
+#
+# Rule for Agentic Identity. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.2 'Child wider than parent'.
+#
+# Reads collection labels only. Fires on any span whose trustabl.identity.child_within_parent is
+# false: the child's ceiling is not inside its parent's (ReBAC lineage). Action in the collection:
+# deny the child session, require recompile.
+
+id: trustabl.identity_child_wider_than_parent
+title: A child agent's identity ceiling is wider than its parent's
+severity: high
+fix_class: identity.recompile_child
+
+when:
+  span: any
+  condition:
+    field: trustabl.identity.child_within_parent
+    eq: false
+
+evidence:
+  - trustabl.identity.delegator_id
+  - trustabl.identity.binding_kind
+  - trustabl.identity.child_within_parent
+  - gen_ai.agent.id
+
+shadow: false
