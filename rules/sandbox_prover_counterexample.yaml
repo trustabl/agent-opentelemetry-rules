@@ -1,0 +1,36 @@
+# trustabl.sandbox_prover_counterexample
+#
+# Sandbox Policy Assurance rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the
+# Trustabl OTEL Labels and Rules Complete Collection, section 3.4 ("Prover counterexample in gate
+# mode": prover_result=sat AND mode=gate; action: block promotion).
+#
+# SHADOW. The collection defines no label for the gate mode, and no other label name may be
+# invented here, so the "mode=gate" half of the trigger cannot be read. The query fires on
+# prover_result=sat alone, which is wider than the rule (it also fires outside gate mode). Set
+# shadow to false and add the mode condition once the attribute spec names a label for it.
+# The collection's prover counterexample label, the concrete violation, is not built: its value is
+# a host or path, which is content.
+
+id: trustabl.sandbox_prover_counterexample
+title: The prover found a counterexample to the sandbox policy
+severity: high
+fix_class: sandbox.block_promotion
+
+params:
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  condition:
+    field: trustabl.sandbox.prover_result
+    eq: sat
+
+evidence:
+  - gen_ai.agent.id
+  - trustabl.sandbox.prover_result
+  - trustabl.sandbox.proof_result
+  - trustabl.sandbox.schema_version
+
+shadow: true

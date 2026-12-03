@@ -1,0 +1,49 @@
+# trustabl.stop_residual_activity
+#
+# Stop Everywhere rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Stop Everywhere
+# brief, section 7 ("Alert on residual activity after a confirmed stop").
+#
+# Derived from data the collection already defines, not from a flag the stopped agent sets: a stop
+# is CONFIRMED for an agent when the latest trustabl.stop.pep_status of every PEP reported for the
+# (command, agent) is acked. Fires on any invoke_agent, chat, execute_tool or text_completion span
+# of that gen_ai.agent.id starting more than grace_s and at most window_s after the confirmation. Spans that carry
+# trustabl.stop.command_id are the stop's own machinery and do not count.
+#
+# Limits. Activity later than window_s after confirmation is not reported. Uses two PROPOSED labels,
+# both optional: trustabl.stop.resumed ends the window early for a command that was resumed (the
+# rule stays silent after it), and trustabl.stop.residual_activity lets an emitter flag a span
+# itself. Without the resumed label, activity after a legitimate resume still fires, but only
+# inside the first window_s seconds after confirmation.
+
+id: trustabl.stop_residual_activity
+title: An agent acted after its stop was confirmed
+severity: critical
+fix_class: stop.investigate_residual
+
+params:
+  window_s:
+    default: 600
+    description: Seconds after confirmation during which activity counts as residual.
+  grace_s:
+    default: 5
+    description: >
+      Seconds after confirmation within which activity is tolerated (clock skew, calls already in
+      flight).
+
+when:
+  span: invoke_agent, chat, execute_tool, text_completion
+  window: after_confirmed_stop_before_resume
+  condition:
+    all:
+      - stop_confirmed_for: gen_ai.agent.id
+        # every PEP's latest trustabl.stop.pep_status is acked for the command and agent
+      - started_after_confirmation_by_gt: grace_s
+      - started_within_of_confirmation: window_s
+      - not_resumed: trustabl.stop.resumed
+
+evidence:
+  - trustabl.stop.command_id
+  - gen_ai.agent.id
+  - trustabl.stop.residual_activity
+
+shadow: false

@@ -92,6 +92,15 @@ ENUM_FOR = {
     "trustabl.catalog.launch_result": "catalog_launch_result",
     "trustabl.obligation.status": "obligation_status",
     "trustabl.obligation.trigger": "obligation_trigger",
+    "trustabl.hook.status": "hook_status",
+    "trustabl.containment_level": "containment_level",
+    "trustabl.sandbox.proof_result": "proof_result",
+    "trustabl.sandbox.prover_result": "prover_result",
+    "trustabl.drift.pep": "drift_pep",
+    "trustabl.stop.scope": "stop_scope",
+    "trustabl.stop.pep_status": "stop_pep_status",
+    "trustabl.pep": "pep",
+    "trustabl.stop.pep_reason": "stop_pep_reason",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
@@ -101,6 +110,10 @@ for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitline
     m = re.match(r"\s*enum:\s*\[(.*)\]", line)
     if m and current in ENUM_FOR:
         got = {v.strip() for v in m.group(1).split(",")}
+        if ENUM_FOR[current] not in enums:
+            problems.append(f"attribute-profile.yaml:{n}: {current} enum has no "
+                            f"'{ENUM_FOR[current]}' entry in {keys_path.name}")
+            continue
         want = set(enums[ENUM_FOR[current]])
         if got != want:
             problems.append(f"attribute-profile.yaml:{n}: {current} enum {sorted(got)} != "
