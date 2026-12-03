@@ -1,0 +1,39 @@
+# trustabl.company_policy_waiver_expiring
+#
+# Rule for Company Policy. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.3 'Waiver approaching expiry'.
+#
+# SHADOW. The collection's trigger is "waiver_id present AND remaining <= 3 days". No label carries
+# a waiver's own expiry. The nearest label is trustabl.company_policy.grace_remaining_days, which
+# the collection defines as "agents still in grace", not as the waiver's remaining time. This rule
+# reads it as a stand-in; it is only right if the control plane sets grace_remaining_days to the
+# waiver's remaining days on spans that carry a waiver_id. Confirm that, or add a waiver-expiry
+# label, then set shadow to false.
+
+id: trustabl.company_policy_waiver_expiring
+title: A waiver is about to run out
+severity: medium
+fix_class: company_policy.renew_or_fix_waiver
+
+params:
+  warn_days:
+    default: 3
+    description: Report a waiver whose remaining days are at or below this.
+
+when:
+  span: any
+  window: latest_value_per_waiver_and_agent
+  condition:
+    all:
+      - field: trustabl.company_policy.waiver_id
+        present: true
+      - field: trustabl.company_policy.grace_remaining_days
+        lte: warn_days
+
+evidence:
+  - trustabl.company_policy.waiver_id
+  - trustabl.company_policy.grace_remaining_days
+  - trustabl.company_policy.rule_id
+  - gen_ai.agent.id
+
+shadow: true

@@ -11,6 +11,7 @@ trustabl.constraint.sha256       # not in spec, no producer; pending tech leads
 trustabl.constraint.data_class   # not in spec, no producer (DSPM); pending tech leads
 trustabl.runtime.v1          # example contract id value in profile prose, not an attribute
 trustabl.tool.name           # negative example in profile prose, not an attribute
+trustabl.decision            # collection section 4.2 sample alert only; no section 2 definition or producer; read by the shadow rule company_policy_security_rule_in_grace
 trustabl.tool.destination_grounded   # proposed for ungrounded_destination, not emitted yet
 trustabl.tool.data_class             # proposed for sensitive_read_external_send, not emitted yet
 trustabl.tool.egress                 # proposed for sensitive_read_external_send and denied_then_allowed_sink, not emitted yet

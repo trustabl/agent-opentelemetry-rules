@@ -116,7 +116,7 @@ Notes:
 ## Status
 
 Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`), the five P1
-queries, the seven batch A queries and the five Stop Everywhere queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries and the five Stop Everywhere queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's exact `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -214,6 +214,33 @@ while `stop_hook_already_disabled` (which needs the proposed `pep_reason`) is sh
 `stop_goal_blocked_correlation` reads `trustabl.goal_blocked`, which the labels spec now defines
 (batch A); whether the rule can leave shadow mode is a separate call.
 
+## Batch B queries (Company Policy, Budget, Spending, Catalog, Obligations)
+
+Eight more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `company_policy_security_rule_in_grace` | [`company_policy_security_rule_in_grace.sql`](company_policy_security_rule_in_grace.sql) | yes |
+| `company_policy_waiver_expiring` | [`company_policy_waiver_expiring.sql`](company_policy_waiver_expiring.sql) | yes |
+| `budget_closest_cap_low_completion` | [`budget_closest_cap_low_completion.sql`](budget_closest_cap_low_completion.sql) | yes |
+| `spend_reservation_misuse` | [`spend_reservation_misuse.sql`](spend_reservation_misuse.sql) | no |
+| `spend_hitl_not_performed` | [`spend_hitl_not_performed.sql`](spend_hitl_not_performed.sql) | yes |
+| `catalog_launch_failed_or_break_glass` | [`catalog_launch_failed_or_break_glass.sql`](catalog_launch_failed_or_break_glass.sql) | no |
+| `obligation_blocking_open` | [`obligation_blocking_open.sql`](obligation_blocking_open.sql) | no |
+| `obligation_timed_out` | [`obligation_timed_out.sql`](obligation_timed_out.sql) | no |
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text.
+- A reservation, obligation or waiver is reported by many spans over time. The queries read the
+  **latest** value per id (`argMax` / `argMaxIf` by `Timestamp`), so a later `fulfilled` closes an
+  obligation and a top-up ends a low-budget report.
+- Thresholds are in the `WITH` line at the top of each file with the rule's default (`lookback_s`
+  86400, `warn_days` 3, `remaining_pct_max` 20, `grace_s` 300, `min_age_s` 0). Edit that line only.
+- The four shadow queries read something the collection does not provide: a `trustabl.decision`
+  label (nothing emits it), a waiver expiry (stood in for by `grace_remaining_days`), an early-stop
+  signal (a constant `early_stop_signal` in the `WITH` line) and an approval span name
+  (`approval_span_name`, assumed `hitl_approval`). Each file's header says which.
+
 ### Testing
 
 ```bash
@@ -235,3 +262,12 @@ checks that each query returns exactly the commands that must fire: fire cases, 
 boundary cases (a duration exactly at the threshold, activity inside the grace period, a PEP that
 acked after pending, activity after a resume). Exit 0 when all five behave.
 
+```bash
+python3 translations/openlit/tests/run_feature_b_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule and
+checks each query returns exactly the ids that must fire: fire cases, silent cases and boundary
+cases (a value exactly at the limit, zero, a later span that closes the case, an id outside the
+lookback). It also edits the `WITH` line of five queries and checks the result follows. Exit 0
+when everything behaves.

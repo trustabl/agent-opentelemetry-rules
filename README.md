@@ -210,6 +210,36 @@ in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and 
 fire and a silent case each (`translations/openlit/tests/run_feature_a_queries.py`). Not run
 against a live OpenLIT or a real SDK trace.
 
+## Company Policy, Budget, Spending, Catalog and Obligations rules (batch B)
+
+Eight rules for four control-plane features. They read labels the labels SDK writes
+(`agent-reliability-otel-labels`, branch `feat/feature-labels-b`); every label name and value is the
+one in sections 2.3, 2.9, 2.11 and 2.16 of the Trustabl OTEL Labels and Rules Complete Collection
+(29 Nov 2026). The agent is `gen_ai.agent.id`. Thresholds are parameters with a stated default (the
+`params` block in the rule file; the OpenLIT queries put them in one `WITH` line). A rule is shadow
+when the collection's trigger needs a signal that no listed label or producer carries.
+
+| Rule | Severity | Fix class | Shadow | Why shadow |
+|------|----------|-----------|--------|------------|
+| [`company_policy_security_rule_in_grace`](rules/company_policy_security_rule_in_grace.yaml) | critical | `company_policy.remediate_in_grace` | **yes** | needs a decision (`allow`); no label carries it |
+| [`company_policy_waiver_expiring`](rules/company_policy_waiver_expiring.yaml) | medium | `company_policy.renew_or_fix_waiver` | **yes** | no waiver-expiry label; stand-in is `grace_remaining_days` |
+| [`budget_closest_cap_low_completion`](rules/budget_closest_cap_low_completion.yaml) | medium | `budget.recommend_early_stop` | **yes** | no early-stop signal; stand-in constant in the query |
+| [`spend_reservation_misuse`](rules/spend_reservation_misuse.yaml) | critical | `spend.freeze_funding` | no | |
+| [`spend_hitl_not_performed`](rules/spend_hitl_not_performed.yaml) | high | `spend.require_hitl` | **yes** | no approval span listed; span name is assumed |
+| [`catalog_launch_failed_or_break_glass`](rules/catalog_launch_failed_or_break_glass.yaml) | medium | `catalog.review_launch` | no | |
+| [`obligation_blocking_open`](rules/obligation_blocking_open.yaml) | high | `obligation.discharge` | no | |
+| [`obligation_timed_out`](rules/obligation_timed_out.yaml) | high | `obligation.escalate` | no | |
+
+`trustabl.decision`, read by the first rule, is named only in the collection's sample alert and is
+allowlisted in `scripts/otel-names-allowlist.txt`; it is not a label of this batch.
+`spend_reservation_misuse` does not see a second use of one reservation by the same agent with no
+residual sweep, because no label marks a settlement.
+
+OpenLIT queries for all eight are in [`translations/openlit/`](translations/openlit/) and were run
+in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, fire
+and silent cases for each (`translations/openlit/tests/run_feature_b_queries.py`). Not run against a
+live OpenLIT or a real SDK trace.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

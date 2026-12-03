@@ -1,0 +1,38 @@
+# trustabl.budget_closest_cap_low_completion
+#
+# Rule for Budget Policy. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.7 'Closest-cap + low completion likelihood'.
+#
+# SHADOW. The collection's trigger is "budget.remaining_pct < 20 AND early-stop signal". No
+# listed label or producer carries a completion-likelihood or early-stop signal. The closest-cap
+# half reads collection labels and is what the query implements; the signal is a stand-in constant
+# in the query's WITH line (default: always true), so while shadow the rule reports every agent at
+# or under the cap. Replace the stand-in with the customer's signal, then set shadow to false.
+
+id: trustabl.budget_closest_cap_low_completion
+title: An agent is near its closest budget cap and is unlikely to finish
+severity: medium
+fix_class: budget.recommend_early_stop
+
+params:
+  remaining_pct_max:
+    default: 20
+    description: Report when the closest cap has strictly less than this percent left.
+
+when:
+  span: any
+  window: latest_value_per_pack_meter_and_agent
+  condition:
+    all:
+      - field: trustabl.budget.remaining_pct
+        lt: remaining_pct_max
+      - external_signal: early_stop    # no listed producer
+
+evidence:
+  - trustabl.budget.pack_id
+  - trustabl.budget.meter
+  - trustabl.budget.remaining_pct
+  - trustabl.budget.response
+  - gen_ai.agent.id
+
+shadow: true

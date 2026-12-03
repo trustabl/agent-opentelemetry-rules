@@ -1,0 +1,28 @@
+# trustabl.obligation_timed_out
+#
+# Rule for Obligations. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.11 'Obligation timed out'.
+#
+# Reads collection labels only. An obligation is reported when its LATEST status is timed_out. A
+# later span with status fulfilled clears it. The collection's optional action (pause related
+# agents) is not part of the rule.
+
+id: trustabl.obligation_timed_out
+title: An obligation timed out without being fulfilled
+severity: high
+fix_class: obligation.escalate
+
+when:
+  span: any
+  window: latest_status_per_obligation_id
+  condition:
+    field: trustabl.obligation.status
+    eq: timed_out
+
+evidence:
+  - trustabl.obligation.id
+  - trustabl.obligation.trigger
+  - trustabl.obligation.blocking
+  - gen_ai.agent.id
+
+shadow: false
