@@ -269,6 +269,140 @@ payload_layer_3_content:
   default: off
 
 # ============================================================
+# Feature labels, batch A: Graduated Containment, Sandbox Policy Assurance, Contract-Drift
+# Alerts, Fleet Watch
+# ============================================================
+# Emitted by the endpoint hooks, the Trustabl control plane (CP) and enforcement points (PEP), not
+# by an instrumented agent. The labels SDK writes them (mark_containment, mark_sandbox_assurance,
+# mark_contract_drift, mark_fleet_watch and their TypeScript and Go counterparts). The agent is
+# identified by the official gen_ai.agent.id, not by a trustabl.* key. Ids, hashes, enums, counts
+# and booleans only; no content.
+#
+# Names and values are taken verbatim from sections 2.1, 2.4, 2.5 and 2.6 of the Trustabl OTEL
+# Labels and Rules Complete Collection (29 Nov 2026). None of them is in the attribute spec yet;
+# they need to be accepted there (named producer, version bump) before they ship.
+# The collection's prover counterexample label is NOT here: its value is a host or path, which is
+# content.
+feature_labels_a:
+  graduated_containment:
+    - name: trustabl.hook.status
+      on_span: endpoint (Local) spans
+      type: enum
+      enum: [enabled, disabled]
+      purpose: Are the Level-1 hooks on? Detects hook circumvention.
+
+    - name: trustabl.containment_level
+      on_span: control-plane spans
+      type: enum
+      enum: [discover, constrain, isolate, graduate]
+      purpose: Current ladder position, in that order.
+
+    - name: trustabl.policy.ceiling_hit
+      on_span: endpoint / PEP spans
+      type: boolean
+      purpose: The agent tried to exceed its ceiling.
+
+    - name: trustabl.unsandboxed_run
+      on_span: endpoint spans
+      type: boolean
+      purpose: The agent ran outside any sandbox.
+
+    - name: trustabl.bridge_access
+      on_span: endpoint spans
+      type: boolean
+      purpose: The Level-3 local file bridge was used.
+
+    - name: trustabl.goal_blocked
+      on_span: endpoint / control-plane spans
+      type: boolean
+      purpose: A constrained agent could not reach a goal it could when only discovered.
+
+  sandbox_policy_assurance:
+    - name: trustabl.sandbox.proof_result
+      on_span: control-plane spans
+      type: enum
+      enum: [pass, fail]
+      purpose: Outcome of the least-privilege proof.
+
+    - name: trustabl.sandbox.prover_result
+      on_span: control-plane spans
+      type: enum
+      enum: [unsat, sat, unknown, disabled]
+      purpose: Outcome of the prover.
+
+    - name: trustabl.sandbox.ceiling_hit
+      on_span: PEP spans
+      type: boolean
+      purpose: An identity or contract ceiling blocked something.
+
+    - name: trustabl.sandbox.tightener_proposed
+      on_span: control-plane spans
+      type: boolean
+      purpose: A narrower policy was offered.
+
+    - name: trustabl.sandbox.schema_version
+      on_span: control-plane spans
+      type: string (version token, 64 characters at most)
+      purpose: The OpenShell / Strands / MXC schema version.
+
+    - name: trustabl.sandbox.tip_hash
+      on_span: control-plane / PEP spans
+      type: string (64 lowercase hex, sha256)
+      purpose: Merkle-DAG tip of the compiled policy. Compared with loaded_hash to detect drift.
+
+    - name: trustabl.sandbox.loaded_hash
+      on_span: PEP spans
+      type: string (64 lowercase hex, sha256)
+      purpose: Hash of the policy the enforcement point actually loaded.
+
+  contract_drift:
+    - name: trustabl.drift.detected
+      on_span: control-plane / PEP spans
+      type: boolean
+      purpose: The runtime diverged from its contract.
+
+    - name: trustabl.drift.pep
+      on_span: PEP spans
+      type: enum
+      enum: [openshell, strands_box, mxc, hypershield, gateway, opa]
+      purpose: Where the drift was observed. The six PEP values of the collection's section 1.
+
+    - name: trustabl.drift.goal
+      on_span: control-plane spans
+      type: boolean
+      purpose: Goal drift, distinct from contract drift.
+
+    - name: trustabl.drift.ceiling_narrowed
+      on_span: control-plane spans
+      type: boolean
+      purpose: An identity ceiling tightened the contract.
+
+  fleet_watch:
+    - name: trustabl.fleet.incident_id
+      on_span: control-plane spans
+      type: string (id token)
+      purpose: The correlated incident.
+
+    - name: trustabl.fleet.top_correlation
+      on_span: control-plane spans
+      type: string ("file:<ref>", "host:<ref>" or "class+multi-identity"; <ref> an id or hash, never a path or host name)
+      purpose: Highest-ranked root-cause key.
+
+    - name: trustabl.fleet.also_exposed
+      on_span: control-plane spans
+      type: integer (>= 0)
+      purpose: How many other agents touched the same artifact.
+
+    - name: trustabl.fleet.blacklist_active
+      on_span: control-plane spans
+      type: boolean
+      purpose: A temporary root-cause deny is in force.
+
+    - name: trustabl.fleet.correlation_rank
+      on_span: control-plane spans
+      type: integer (>= 1)
+      purpose: Rank among multiple correlations.
+
 # Stop Everywhere (pilot)
 # ============================================================
 # Emitted by the Trustabl Console, endpoint agent, hooks or launcher, not by an instrumented agent.

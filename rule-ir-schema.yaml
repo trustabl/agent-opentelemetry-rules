@@ -184,6 +184,7 @@ example:
 
 # ============================================================
 # Stop Everywhere additions (rules/stop_*.yaml)
+# Feature labels batch A (rules/containment_*, sandbox_*, drift_detected, fleet_*) uses the same block.
 # ============================================================
 # Additive: no field above changes. Each item below is documentation for the rules that use it.
 stop_everywhere_additions:
@@ -193,7 +194,36 @@ stop_everywhere_additions:
     description: >
       Tunable thresholds a rule takes, each with the default the rule ships with. A translation
       exposes them as parameters (the OpenLIT queries put them in one WITH line at the top). A
-      condition names a parameter by its key (gt: pep_max_s) instead of repeating the number.
+      condition names a parameter by its key (stable_gt: settle_s, gt: pep_max_s) instead of repeating the number.
+
+  when.window.latest_per_agent:
+    description: >
+      The condition reads the latest value of each field per gen_ai.agent.id across spans, not one
+      span. Needed when two labels have different emitters (the endpoint writes hook.status, the
+      control plane writes containment_level). When both are on one span it is the same thing.
+      An agent that has never had a span carrying a field does not match a condition on it.
+
+  when.window.latest_per_incident:
+    description: >
+      Same, per trustabl.fleet.incident_id. A later span carrying the field replaces an earlier one,
+      so a blacklist later reported as false is no longer active.
+
+  when.condition.field with in:
+    type: array of value
+    description: True when the field's value is one of the listed values.
+
+  when.condition.differs_from:
+    type: string (an attribute)
+    description: >
+      Used next to a field: true when the field and the named attribute are both present and have
+      different values.
+
+  when.condition.stable_gt:
+    type: number or parameter name (seconds)
+    description: >
+      True when the state the other conditions describe has held for more than the value, counted
+      from the later of the last updates of the fields it reads. Used by sandbox_tip_hash_mismatch
+      so a rollout in progress is not drift.
 
   when.condition.any / when.condition.all:
     type: array of condition
@@ -252,6 +282,14 @@ authored:
   # DSPM addendum (memo DSPM §5)
   - trustabl.dspm_unbound           # rules/dspm_unbound.yaml
   - trustabl.denied_then_answered   # rules/denied_then_answered.yaml
+  # Feature labels batch A (labels in the Complete Collection sections 2.1, 2.4, 2.5, 2.6)
+  - trustabl.containment_hook_disabled       # rules/containment_hook_disabled.yaml
+  - trustabl.containment_goal_blocked        # rules/containment_goal_blocked.yaml
+  - trustabl.sandbox_tip_hash_mismatch       # rules/sandbox_tip_hash_mismatch.yaml
+  - trustabl.sandbox_prover_counterexample   # rules/sandbox_prover_counterexample.yaml  (shadow: true)
+  - trustabl.drift_detected                  # rules/drift_detected.yaml
+  - trustabl.fleet_also_exposed              # rules/fleet_also_exposed.yaml  (shadow: true)
+  - trustabl.fleet_blacklist_active          # rules/fleet_blacklist_active.yaml
   # Stop Everywhere (labels in the Complete Collection section 2.7, plus proposals)
   - trustabl.stop_incomplete               # rules/stop_incomplete.yaml
   - trustabl.stop_residual_activity        # rules/stop_residual_activity.yaml

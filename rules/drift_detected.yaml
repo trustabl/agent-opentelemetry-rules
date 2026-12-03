@@ -1,0 +1,37 @@
+# trustabl.drift_detected
+#
+# Contract-Drift rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL
+# Labels and Rules Complete Collection, section 3.5 ("Contract drift detected": alert with PEP and
+# deep link). Not the same rule as trustabl.contract_drift, which is a contract SHA changing
+# between steps of one run; this one reads the explicit trustabl.drift.detected flag that the
+# control plane or an enforcement point sets.
+#
+# One finding per (agent, PEP) with a span carrying drift.detected=true in the window. The
+# collection's deep link is a cross-cutting label (its section 1) that is not part of batch A;
+# the rule's evidence names the PEP, and the link can be added to evidence once that label exists
+# in the spec.
+
+id: trustabl.drift_detected
+title: The runtime diverged from its contract
+severity: high
+fix_class: drift.investigate
+
+params:
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  condition:
+    field: trustabl.drift.detected
+    eq: true
+
+evidence:
+  - gen_ai.agent.id
+  - trustabl.drift.detected
+  - trustabl.drift.pep
+  - trustabl.drift.goal
+  - trustabl.drift.ceiling_narrowed
+
+shadow: false
