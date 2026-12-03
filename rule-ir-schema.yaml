@@ -183,6 +183,59 @@ example:
   shadow: false
 
 # ============================================================
+# Stop Everywhere additions (rules/stop_*.yaml)
+# ============================================================
+# Additive: no field above changes. Each item below is documentation for the rules that use it.
+stop_everywhere_additions:
+  params:
+    type: object (name -> {default, description})
+    required: false
+    description: >
+      Tunable thresholds a rule takes, each with the default the rule ships with. A translation
+      exposes them as parameters (the OpenLIT queries put them in one WITH line at the top). A
+      condition names a parameter by its key (gt: pep_max_s) instead of repeating the number.
+
+  when.condition.any / when.condition.all:
+    type: array of condition
+    description: >
+      Boolean OR / AND over nested conditions. Nest freely.
+
+  when.condition.field with eq, gt, present:
+    description: >
+      field names an attribute; eq compares for equality, gt is strictly greater than (a number or
+      a parameter name), present is true when the attribute is set and false when it is absent.
+
+  when.window.latest_status_per_command_pep_agent:
+    description: >
+      The condition reads the latest value of the field per (trustabl.stop.command_id,
+      trustabl.pep, gen_ai.agent.id), not every span. A PEP that was pending and later acked is
+      acked. Used by stop_incomplete.
+
+  when.condition.age_gt:
+    type: number or parameter name (seconds)
+    description: >
+      True when the time since the group was first seen (here: since the PEP was first reported for
+      the command) is above the value. Used by stop_incomplete.
+
+  when.condition.stop_confirmed_for / started_after_confirmation_by_gt / started_within_of_confirmation / not_resumed:
+    description: >
+      Four conditions that together mean "this agent acted after its stop was confirmed".
+      stop_confirmed_for names the agent attribute (gen_ai.agent.id); the stop is confirmed when
+      the latest pep_status of every PEP reported for the (command, agent) is acked, at the time of
+      the last of them. started_after_confirmation_by_gt is a number of seconds of tolerance;
+      started_within_of_confirmation is the number of seconds (a parameter name) after confirmation
+      beyond which activity is no longer reported.
+      not_resumed names the attribute (trustabl.stop.resumed) that ends the window for the whole
+      command. Spans carrying trustabl.stop.command_id are the stop's own machinery and are not
+      activity. Used by stop_residual_activity.
+
+  when.condition.precedes_stop_of:
+    type: string (an agent attribute)
+    description: >
+      True when the span belongs to an agent that has a stop command and started before the stop
+      was first reported for it, within the rule's window. Used by stop_goal_blocked_correlation.
+
+# ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
 authored:
@@ -199,6 +252,12 @@ authored:
   # DSPM addendum (memo DSPM §5)
   - trustabl.dspm_unbound           # rules/dspm_unbound.yaml
   - trustabl.denied_then_answered   # rules/denied_then_answered.yaml
+  # Stop Everywhere (labels in the Complete Collection section 2.7, plus proposals)
+  - trustabl.stop_incomplete               # rules/stop_incomplete.yaml
+  - trustabl.stop_residual_activity        # rules/stop_residual_activity.yaml
+  - trustabl.stop_hook_already_disabled    # rules/stop_hook_already_disabled.yaml  (shadow: true)
+  - trustabl.stop_slow                     # rules/stop_slow.yaml  (shadow: true)
+  - trustabl.stop_goal_blocked_correlation # rules/stop_goal_blocked_correlation.yaml  (shadow: true)
   # P1 rules (OpenLIT integration plan)
   - trustabl.goal_abandonment            # rules/goal_abandonment.yaml
   - trustabl.premature_termination       # rules/premature_termination.yaml

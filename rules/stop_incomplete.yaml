@@ -1,0 +1,43 @@
+# trustabl.stop_incomplete
+#
+# Stop Everywhere rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Stop Everywhere
+# brief, section 7 ("Alert on incomplete stop (any Failed or long-lived Pending)"). Label names are
+# those of the Complete Collection, section 2.7; the brief's own status words stopped / pending /
+# failed are the collection's acked / pending / failed.
+#
+# Reads the LATEST trustabl.stop.pep_status per (command, PEP, agent): a PEP that was pending and
+# later acked is complete. Fires on a latest status of failed, or pending for longer than
+# pending_max_age_s since the PEP was first reported for the command. An already-disabled hook is
+# failed or pending too, so it fires here as well; stop_hook_already_disabled reports it again as
+# its own condition.
+
+id: trustabl.stop_incomplete
+title: A stop did not complete at every enforcement point
+severity: high
+fix_class: stop.complete_or_escalate
+
+params:
+  pending_max_age_s:
+    default: 300
+    description: Seconds a PEP may stay pending before the stop counts as incomplete.
+
+when:
+  span: stop_pep
+  window: latest_status_per_command_pep_agent
+  condition:
+    any:
+      - field: trustabl.stop.pep_status
+        eq: failed
+      - all:
+          - field: trustabl.stop.pep_status
+            eq: pending
+          - age_gt: pending_max_age_s
+
+evidence:
+  - trustabl.stop.command_id
+  - trustabl.pep
+  - trustabl.stop.pep_status
+  - trustabl.stop.pep_reason
+  - gen_ai.agent.id
+
+shadow: false

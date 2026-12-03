@@ -149,6 +149,34 @@ are listed in [`scripts/otel-names-allowlist.txt`](scripts/otel-names-allowlist.
 
 That makes 24 rules, 8 of them shadow (the 7 above and `constraint_hit`).
 
+## Stop Everywhere rules
+
+Five rules for the Stop Everywhere feature (one action that stops an agent at every enforcement
+point, PEP, and proves it). They read the `trustabl.stop.*` and `trustabl.pep` labels, which the
+labels SDK writes (`agent-reliability-otel-labels`, branch `feat/stop-everywhere-labels`). The
+stopped agent is `gen_ai.agent.id`. Each rule takes its thresholds as parameters with a stated
+default (the `params` block in the rule file; the OpenLIT queries put them in one `WITH` line).
+
+`trustabl.stop.command_id`, `.scope`, `.pep_status` and `.reversible` are the names in section 2.7
+of the Trustabl OTEL Labels and Rules Complete Collection. `trustabl.stop.pep_reason`, `.duration_s`,
+`.residual_activity` and `.resumed`, and the `trustabl.pep` values `hooks`, `agt`, `okta`, `entra`,
+`ad` and `ans`, are **proposals** the collection does not have and the attribute spec has not
+accepted. A rule that reads a proposed label is shadow until it is accepted.
+
+| Rule | Severity | Fix class | Shadow | Reads |
+|------|----------|-----------|--------|-------|
+| [`stop_incomplete`](rules/stop_incomplete.yaml) | high | `stop.complete_or_escalate` | no | collection labels only |
+| [`stop_residual_activity`](rules/stop_residual_activity.yaml) | critical | `stop.investigate_residual` | no | collection labels, within `window_s` (10 min) of confirmation; proposed `resumed` and `residual_activity` refine it |
+| [`stop_hook_already_disabled`](rules/stop_hook_already_disabled.yaml) | high | `stop.restore_hooks` | **yes** | proposed `pep_reason` |
+| [`stop_slow`](rules/stop_slow.yaml) | medium | `stop.investigate_latency` | **yes** | proposed `duration_s` |
+| [`stop_goal_blocked_correlation`](rules/stop_goal_blocked_correlation.yaml) | low | `stop.review_goal_blocked` | **yes** | `trustabl.goal_blocked`, which nothing emits yet |
+
+OpenLIT queries for all five are in [`translations/openlit/`](translations/openlit/) and were run
+in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, a
+fire and a silent case each (`translations/openlit/tests/run_stop_queries.py`). Not run against a
+live OpenLIT or a real SDK trace. Details in
+[`translations/openlit/README.md`](translations/openlit/README.md).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

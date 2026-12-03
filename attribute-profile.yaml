@@ -267,3 +267,81 @@ payload_layer_3_content:
     Redacted excerpts or full gen_ai.input.messages, behind an explicit
     flag and size cap. Off by default; out of scope for this slice.
   default: off
+
+# ============================================================
+# Stop Everywhere (pilot)
+# ============================================================
+# Emitted by the Trustabl Console, endpoint agent, hooks or launcher, not by an instrumented agent.
+# The labels SDK writes them (mark_stop_command, mark_stop_pep, mark_stop_residual,
+# mark_stop_resumed and their TypeScript and Go counterparts). The stopped agent is identified by
+# the official gen_ai.agent.id, not by a trustabl.* key. Ids and enums only; no content.
+#
+# Names marked COLLECTION are taken verbatim from section 2.7 of the Trustabl OTEL Labels and Rules
+# Complete Collection (29 Nov 2026) and the trustabl.pep row of its section 1. Names marked PROPOSED
+# are NOT in the collection: the Stop Everywhere brief needs them and they have to be accepted into
+# the attribute spec before they ship. Rules that read a PROPOSED name are shadow.
+stop_everywhere:
+  description: >
+    One span per stop command (the command span) and one per enforcement point's result (a PEP
+    span). A PEP that is pending and later acks is reported by a NEW span; a rule reads the latest
+    status per command, PEP and agent.
+  attributes:
+    - name: trustabl.stop.command_id
+      status: COLLECTION
+      on_span: command span and every PEP span
+      type: string
+      purpose: The issued stop. An id, never content.
+
+    - name: trustabl.stop.scope
+      status: COLLECTION
+      on_span: command span
+      type: enum
+      enum: [instance, class, owner]
+      purpose: How wide the stop was.
+
+    - name: trustabl.stop.pep_status
+      status: COLLECTION
+      on_span: PEP span
+      type: enum
+      enum: [acked, failed, pending]
+      purpose: Per-PEP fan-out result. The brief's stopped is acked.
+
+    - name: trustabl.stop.reversible
+      status: COLLECTION
+      on_span: command span
+      type: boolean
+      purpose: The stop can be undone.
+
+    - name: trustabl.pep
+      status: COLLECTION (first six values); PROPOSED (hooks, agt, okta, entra, ad, ans)
+      on_span: PEP span
+      type: enum
+      enum: [openshell, strands_box, mxc, hypershield, gateway, opa, hooks, agt, okta, entra, ad, ans]
+      purpose: Which enforcement point acted.
+
+    - name: trustabl.stop.pep_reason
+      status: PROPOSED
+      on_span: PEP span
+      type: enum
+      enum: [offline, already_disabled, error]
+      purpose: >
+        Why a PEP is pending or failed. Folds the brief's pending_offline and hook_already_disabled
+        into one value-bearing key. Never written with acked.
+
+    - name: trustabl.stop.duration_s
+      status: PROPOSED
+      on_span: PEP span (that PEP's time to stop) or command span, which has no trustabl.pep (overall time)
+      type: double (seconds)
+      purpose: Time to stop. The spec has no duration convention, so seconds as a decimal.
+
+    - name: trustabl.stop.residual_activity
+      status: PROPOSED
+      on_span: a span of the stopped agent, or a probe span
+      type: boolean (true)
+      purpose: The agent acted after a confirmed stop.
+
+    - name: trustabl.stop.resumed
+      status: PROPOSED
+      on_span: the resume span
+      type: boolean (true)
+      purpose: The stop was resumed (reversed); activity after it is no longer residual.
