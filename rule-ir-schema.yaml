@@ -96,6 +96,55 @@ fields:
       knows how to translate; a condition shape with no translation yet
       simply isn't translatable until a pack adds support for it.
 
+  # --- Event predicates (v0.1) -------------------------------------------
+  # Conditions over span EVENTS, not span attributes. Defined here because the
+  # policy rules read trustabl.policy.binding events (one per bound policy).
+  # Only the three shapes the rules use are defined. Event attribute values
+  # are compared as strings, so a boolean is written true/false.
+
+  when.condition.absent_binding_type:
+    type: array of string
+    description: >
+      True when the span has NO trustabl.policy.binding event whose
+      trustabl.policy.binding.type is any of the listed types. Reading: none
+      of the listed types is present (not "at least one is missing"). A span
+      with no events at all is true.
+    example:
+      absent_binding_type: [sandbox, content_safety]
+    used_by: policy_absent, handoff_unbound
+
+  when.condition.absent_event:
+    type: object (name, where)
+    description: >
+      Reads event attributes in a condition. True when the span has no event
+      called `name` whose attributes ALL equal the values in `where` (every
+      pair must hold on the same event). absent_binding_type is the special
+      case where `where` tests only trustabl.policy.binding.type.
+    example:
+      absent_event:
+        name: trustabl.policy.binding
+        where:
+          trustabl.policy.binding.type: data_security
+          trustabl.policy.binding.required: true
+    used_by: dspm_unbound
+
+  when.condition.value_drift:
+    type: string (an attribute name)
+    description: >
+      True when the named value takes more than one distinct value across the
+      spans selected by `across`. By default the value is a span attribute
+      (see contract_drift). Two optional keys extend it to events: `event`
+      names the event whose attribute is read, and `per` names an event
+      attribute that groups the comparison, so each group is judged on its own
+      (two groups with different values are not drift; one group with two
+      values is). Without `per`, all values are pooled into one group.
+    example:
+      value_drift: trustabl.policy.binding.sha256
+      event: trustabl.policy.binding
+      per: trustabl.policy.binding.id
+      across: invoke_agent_spans_in_run
+    used_by: policy_drift, contract_drift
+
   evidence:
     type: array of string
     required: true
@@ -163,6 +212,141 @@ feature_labels_d_additions:
     description: True when the attribute is absent. Used by intent_missing_task_profile.
 
 # ============================================================
+# Stop Everywhere additions (rules/stop_*.yaml)
+# Feature labels batch A (rules/containment_*, sandbox_*, drift_detected, fleet_*) and batch B (rules/company_policy_*, budget_*, spend_*, catalog_*, obligation_*) and batch C (rules/cot_*, data_ip_*, handshake_*) use the same block.
+# ============================================================
+# Additive: no field above changes. Each item below is documentation for the rules that use it.
+stop_everywhere_additions:
+  params:
+    type: object (name -> {default, description})
+    required: false
+    description: >
+      Tunable thresholds a rule takes, each with the default the rule ships with. A translation
+      exposes them as parameters (the OpenLIT queries put them in one WITH line at the top). A
+      condition names a parameter by its key (stable_gt: settle_s, gt: pep_max_s) instead of repeating the number.
+
+  when.window.latest_per_agent:
+    description: >
+      The condition reads the latest value of each field per gen_ai.agent.id across spans, not one
+      span. Needed when two labels have different emitters (the endpoint writes hook.status, the
+      control plane writes containment_level). When both are on one span it is the same thing.
+      An agent that has never had a span carrying a field does not match a condition on it.
+
+  when.window.latest_per_incident:
+    description: >
+      Same, per trustabl.fleet.incident_id. A later span carrying the field replaces an earlier one,
+      so a blacklist later reported as false is no longer active.
+
+  when.condition.field with in:
+    type: array of value
+    description: True when the field's value is one of the listed values.
+
+  when.condition.differs_from:
+    type: string (an attribute)
+    description: >
+      Used next to a field: true when the field and the named attribute are both present and have
+      different values.
+
+  when.condition.stable_gt:
+    type: number or parameter name (seconds)
+    description: >
+      True when the state the other conditions describe has held for more than the value, counted
+      from the later of the last updates of the fields it reads. Used by sandbox_tip_hash_mismatch
+      so a rollout in progress is not drift.
+
+  when.condition.any / when.condition.all:
+    type: array of condition
+    description: >
+      Boolean OR / AND over nested conditions. Nest freely.
+
+  when.condition.field with eq, gt, present:
+    description: >
+      field names an attribute; eq compares for equality, gt is strictly greater than (a number or
+      a parameter name), present is true when the attribute is set and false when it is absent.
+
+  when.window.latest_status_per_command_pep_agent:
+    description: >
+      The condition reads the latest value of the field per (trustabl.stop.command_id,
+      trustabl.pep, gen_ai.agent.id), not every span. A PEP that was pending and later acked is
+      acked. Used by stop_incomplete.
+
+  when.condition.age_gt:
+    type: number or parameter name (seconds)
+    description: >
+      True when the time since the group was first seen (here: since the PEP was first reported for
+      the command) is above the value. Used by stop_incomplete.
+
+  when.condition.stop_confirmed_for / started_after_confirmation_by_gt / started_within_of_confirmation / not_resumed:
+    description: >
+      Four conditions that together mean "this agent acted after its stop was confirmed".
+      stop_confirmed_for names the agent attribute (gen_ai.agent.id); the stop is confirmed when
+      the latest pep_status of every PEP reported for the (command, agent) is acked, at the time of
+      the last of them. started_after_confirmation_by_gt is a number of seconds of tolerance;
+      started_within_of_confirmation is the number of seconds (a parameter name) after confirmation
+      beyond which activity is no longer reported.
+      not_resumed names the attribute (trustabl.stop.resumed) that ends the window for the whole
+      command. Spans carrying trustabl.stop.command_id are the stop's own machinery and are not
+      activity. Used by stop_residual_activity.
+
+  when.condition.precedes_stop_of:
+    type: string (an agent attribute)
+    description: >
+      True when the span belongs to an agent that has a stop command and started before the stop
+      was first reported for it, within the rule's window. Used by stop_goal_blocked_correlation.
+
+  # Added by feature labels batch B (rules/company_policy_*, budget_*, spend_*, catalog_*, obligation_*)
+  when.condition.field with lt, lte:
+    description: >
+      lt and lte compare the field against a number or a parameter name (strictly less than, less
+      than or equal). Used by the batch B budget and company policy rules.
+
+  when.window.latest_value_per_<key>:
+    description: >
+      The condition reads the latest value of each field per the named key (obligation id, waiver
+      and agent, pack and meter and agent), not every span. A later span with status fulfilled
+      closes an obligation that an earlier span reported as pending.
+
+  when.condition.count_distinct / per / after_span_with:
+    description: >
+      count_distinct counts the distinct values of an attribute within the group named by per.
+      after_span_with is true for a span that comes after a span of the same group carrying the
+      named attribute. Used by spend_reservation_misuse.
+
+  when.condition.no_span_named / with_same / age_gt:
+    description: >
+      no_span_named is true when no span with that name (a parameter) shares the value of the
+      attribute named by with_same. age_gt is true when the first span of the group is older than
+      the value (a parameter, in seconds). Used by spend_hitl_not_performed.
+
+  when.condition.external_signal:
+    description: >
+      A condition the collection names but gives no label or producer for. A rule that uses it is
+      shadow. Used by budget_closest_cap_low_completion.
+
+  # Added by feature labels batch C (rules/cot_*, data_ip_*, handshake_*)
+  when.condition.field with nonzero, starts_with, absent_or_not_in:
+    description: >
+      nonzero is true when the attribute is set and not zero; starts_with is a string prefix test;
+      absent_or_not_in is true when the attribute is unset or not one of the listed values. eq,
+      lt and present are as above. Used by the batch C rules.
+
+  when.window.latest_value_per_agent_and_run:
+    description: >
+      The condition reads the latest value of each field per gen_ai.agent.id and trustabl.run_id,
+      and ORs / ANDs across the spans of that group, so a measure on one span and the action it
+      judges on another are joined. A span with no run id joins on the agent alone. Used by
+      cot_low_faithfulness_high_stakes.
+
+  when.window.per_attestation_jti:
+    description: One group per trustabl.attestation.jti. Used by handshake_threshold_without_employment_check.
+
+  when.condition.before_first:
+    description: >
+      Used with no_span_named / with_same: narrows the check to spans earlier than the first span
+      carrying the named attribute. Used by handshake_threshold_without_employment_check; the span
+      name is an assumption there, so the rule is shadow.
+
+# ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
 authored:
@@ -189,3 +373,45 @@ authored:
   - trustabl.collab_subagent_exceeds_parent              # rules/collab_subagent_exceeds_parent.yaml  (shadow: true)
   - trustabl.intent_observed_only_allow                  # rules/intent_observed_only_allow.yaml  (shadow: true)
   - trustabl.intent_missing_task_profile                 # rules/intent_missing_task_profile.yaml  (shadow: true)
+  # Batch B: Company Policy, Budget + Spending Controls, Agent Catalog, Obligations
+  - trustabl.company_policy_security_rule_in_grace  # rules/company_policy_security_rule_in_grace.yaml  (shadow: true)
+  - trustabl.company_policy_waiver_expiring         # rules/company_policy_waiver_expiring.yaml  (shadow: true)
+  - trustabl.budget_closest_cap_low_completion      # rules/budget_closest_cap_low_completion.yaml  (shadow: true)
+  - trustabl.spend_reservation_misuse               # rules/spend_reservation_misuse.yaml
+  - trustabl.spend_hitl_not_performed               # rules/spend_hitl_not_performed.yaml  (shadow: true)
+  - trustabl.catalog_launch_failed_or_break_glass   # rules/catalog_launch_failed_or_break_glass.yaml
+  - trustabl.obligation_blocking_open               # rules/obligation_blocking_open.yaml
+  - trustabl.obligation_timed_out                   # rules/obligation_timed_out.yaml
+  # Feature labels batch A (labels in the Complete Collection sections 2.1, 2.4, 2.5, 2.6)
+  - trustabl.containment_hook_disabled       # rules/containment_hook_disabled.yaml
+  - trustabl.containment_goal_blocked        # rules/containment_goal_blocked.yaml
+  - trustabl.sandbox_tip_hash_mismatch       # rules/sandbox_tip_hash_mismatch.yaml
+  - trustabl.sandbox_prover_counterexample   # rules/sandbox_prover_counterexample.yaml  (shadow: true)
+  - trustabl.drift_detected                  # rules/drift_detected.yaml
+  - trustabl.fleet_also_exposed              # rules/fleet_also_exposed.yaml  (shadow: true)
+  - trustabl.fleet_blacklist_active          # rules/fleet_blacklist_active.yaml
+  # Stop Everywhere (labels in the Complete Collection section 2.7, plus proposals)
+  - trustabl.stop_incomplete               # rules/stop_incomplete.yaml
+  - trustabl.stop_residual_activity        # rules/stop_residual_activity.yaml
+  - trustabl.stop_hook_already_disabled    # rules/stop_hook_already_disabled.yaml  (shadow: true)
+  - trustabl.stop_slow                     # rules/stop_slow.yaml  (shadow: true)
+  - trustabl.stop_goal_blocked_correlation # rules/stop_goal_blocked_correlation.yaml  (shadow: true)
+  # P1 rules (OpenLIT integration plan)
+  - trustabl.goal_abandonment            # rules/goal_abandonment.yaml
+  - trustabl.premature_termination       # rules/premature_termination.yaml
+  - trustabl.no_progress                 # rules/no_progress.yaml
+  - trustabl.empty_retrieval_answered    # rules/empty_retrieval_answered.yaml
+  - trustabl.tool_avoidance              # rules/tool_avoidance.yaml
+  # P1 shadow rules (need data nothing emits yet)
+  - trustabl.ungrounded_destination         # rules/ungrounded_destination.yaml
+  - trustabl.sensitive_read_external_send   # rules/sensitive_read_external_send.yaml
+  - trustabl.untrusted_input_privileged_call # rules/untrusted_input_privileged_call.yaml
+  - trustabl.repeated_policy_denials        # rules/repeated_policy_denials.yaml
+  - trustabl.denied_then_allowed_sink       # rules/denied_then_allowed_sink.yaml
+  - trustabl.agent_edits_own_config         # rules/agent_edits_own_config.yaml
+  - trustabl.delegation_trust_escalation    # rules/delegation_trust_escalation.yaml
+  # Batch C: CoT Evidence, Data-Aware Policy, Handshake. Digital Twin / RSI and Parameterized
+  # Templates have no rule in section 3 of the collection, so none is authored for them.
+  - trustabl.cot_low_faithfulness_high_stakes          # rules/cot_low_faithfulness_high_stakes.yaml
+  - trustabl.data_ip_to_public_model                   # rules/data_ip_to_public_model.yaml  (shadow: true)
+  - trustabl.handshake_threshold_without_employment_check  # rules/handshake_threshold_without_employment_check.yaml  (shadow: true)

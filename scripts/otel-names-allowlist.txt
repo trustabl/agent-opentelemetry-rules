@@ -2,8 +2,6 @@
 # One per line: name  # reason (required). "prefix.*" covers a whole prefix.
 # An entry fails the check once keys.json defines the name, so stale entries get removed.
 
-trustabl.contract.id         # spec reserves trustabl.contract_id; name pending tech leads
-trustabl.contract.sha256     # spec reserves trustabl.contract_hash; name pending tech leads
 trustabl.contract.version    # not in spec, no producer decided; pending tech leads
 trustabl.constraint.kind     # not in spec, no producer (policy emitter); pending tech leads
 trustabl.constraint.decision # not in spec, no producer (policy emitter); pending tech leads
@@ -13,5 +11,10 @@ trustabl.constraint.sha256       # not in spec, no producer; pending tech leads
 trustabl.constraint.data_class   # not in spec, no producer (DSPM); pending tech leads
 trustabl.runtime.v1          # example contract id value in profile prose, not an attribute
 trustabl.tool.name           # negative example in profile prose, not an attribute
-trustabl.company_policy.stage   # batch B label (feat/feature-labels-b), not on main; read by the shadow rule identity_mismatch_or_stale_in_production; remove when B merges
-trustabl.decision               # collection section 4.2 sample alert only; no section 2 definition or producer; read by the shadow rule intent_observed_only_allow
+trustabl.decision            # collection section 4.2 sample alert only; no section 2 definition or producer; read by the shadow rules company_policy_security_rule_in_grace and intent_observed_only_allow
+trustabl.tool.destination_grounded   # proposed for ungrounded_destination, not emitted yet
+trustabl.tool.data_class             # proposed for sensitive_read_external_send, not emitted yet
+trustabl.tool.egress                 # proposed for sensitive_read_external_send and denied_then_allowed_sink, not emitted yet
+trustabl.tool.output_trust           # proposed for untrusted_input_privileged_call, not emitted yet
+trustabl.tool.target_class           # proposed for agent_edits_own_config, not emitted yet
+trustabl.agent.granted_tools_count   # proposed for delegation_trust_escalation, not emitted yet

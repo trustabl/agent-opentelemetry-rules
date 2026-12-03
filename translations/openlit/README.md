@@ -1,7 +1,32 @@
-# `trustabl.tool_loop` → OpenLIT / ClickHouse
+# Trustabl rules → OpenLIT / ClickHouse
 
-A detection query for the `tool_loop` rule ([`../../rules/tool_loop.yaml`](../../rules/tool_loop.yaml))
-targeting OpenLIT's ClickHouse backend. OpenLIT stores OTel span data via the
+Detection queries for eight of the twelve rules, one SQL file each:
+
+| Rule | Query |
+|---|---|
+| `tool_loop` | [`query.sql`](query.sql) |
+| `retry_storm` | [`query-retry_storm.sql`](query-retry_storm.sql) |
+| `false_idempotent` | [`query-false_idempotent.sql`](query-false_idempotent.sql) |
+| `policy_absent` | [`query-policy_absent.sql`](query-policy_absent.sql) |
+| `handoff_unbound` | [`query-handoff_unbound.sql`](query-handoff_unbound.sql) |
+| `instrumentation_degraded` | [`query-instrumentation_degraded.sql`](query-instrumentation_degraded.sql) |
+| `dspm_unbound` | [`query-dspm_unbound.sql`](query-dspm_unbound.sql) |
+| `policy_drift` | [`query-policy_drift.sql`](query-policy_drift.sql) |
+
+No query yet: `contract_drift`, `irreversible_unguarded`, `constraint_hit`,
+`denied_then_answered`. They read contract or constraint data the labels SDK does not write
+(see [`../../docs/rule-business-value.md`](../../docs/rule-business-value.md)).
+
+The rest of this page describes the `tool_loop` query
+([`../../rules/tool_loop.yaml`](../../rules/tool_loop.yaml)) and its mapping table. That table
+is specific to `tool_loop`: the other seven queries have different shapes (event reads, a
+group by binding id, a per-run distinct count) and each documents its own reading of the rule
+in its SQL header. Table layout is taken from OpenLIT's
+`assets/clickhouse-init.sh` at commit `463a1c1b3cd72a94fab4155efe0f28d90d87fe95`. Span events
+(the `trustabl.policy.binding` events that `policy_absent`, `handoff_unbound`, `dspm_unbound` and `policy_drift` read) are
+stored as the parallel arrays `Events.Name` / `Events.Attributes`.
+
+The queries target OpenLIT's ClickHouse backend. OpenLIT stores OTel span data via the
 standard [OpenTelemetry ClickHouse Exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/clickhouseexporter),
 so the translation is a SQL query against `otel.otel_traces`.
 
@@ -59,13 +84,162 @@ through the alert builder. The options:
   selected but not joined back to the original span rows — a real integration
   would enrich the output with the full span context before surfacing it.
 
+## P1 rule queries
+
+Five more queries, one per active P1 rule. There is none for the shadow rules,
+since no data exists for them yet. Each is a standalone file; run it like
+`query.sql`. A run is a trace (`TraceId`); the root `invoke_agent` span only
+exports when it ends, so a returned row means the run finished.
+
+| Query | Rule | Fires when |
+|---|---|---|
+| [`goal_abandonment.sql`](goal_abandonment.sql) | `goal_abandonment` | 4 or more `chat` spans after the last `execute_tool` and `exit_reason` is not `final_answer` |
+| [`premature_termination.sql`](premature_termination.sql) | `premature_termination` | `final_answer`, at least one but not all of `trustabl.expected_tools` called |
+| [`no_progress.sql`](no_progress.sql) | `no_progress` | 3 consecutive tool steps (by `step_index`) with the same `trustabl.progress_marker` |
+| [`empty_retrieval_answered.sql`](empty_retrieval_answered.sql) | `empty_retrieval_answered` | `final_answer` and the run's last retrieval has `trustabl.retrieval.result_count` = 0 |
+| [`tool_avoidance.sql`](tool_avoidance.sql) | `tool_avoidance` | `final_answer`, expected tools declared, none called |
+
+Notes:
+
+- `trustabl.expected_tools` is an array attribute; the ClickHouse exporter
+  stores it as a JSON string in the `SpanAttributes` map, so the queries use
+  `JSONExtract(..., 'Array(String)')`. Confirm that on your deployment.
+- Spans are matched by `SpanName` or `gen_ai.operation.name`.
+- `goal_abandonment` and the chat count assume chat spans share the run's trace.
+  Parent-child comparison, set difference and cross-span ordering are not in
+  the rule IR, so the rule files name them as gaps and the SQL implements them.
+- Tests: `tests/run_queries.py` loads synthetic spans (a fire and a silent case
+  per rule, plus edge cases) into an embedded ClickHouse ([chdb](https://pypi.org/project/chdb/))
+  using the exporter's table layout, and checks which runs each query returns.
+  This is not OpenLIT's own deployment or a Docker ClickHouse server.
+
 ## Status
 
-Hand-authored, not generated. Verified SQL syntax; not run against a live
-OpenLIT instance. Confidence is **medium**: the ClickHouse OTel schema is
-standardized and the query is straightforward SQL — higher confidence than
-the Phoenix or LangSmith packs, lower than Grafana/Datadog because we haven't
-confirmed against a real OpenLIT deployment.
+Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`), the five P1
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries and the nine batch D queries were run against a ClickHouse
+engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's exact `otel_traces` DDL and synthetic spans,
+one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
+The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
+
+## Batch A queries (Graduated Containment, Sandbox Assurance, Contract-Drift, Fleet Watch)
+
+Seven more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `containment_hook_disabled` | [`containment_hook_disabled.sql`](containment_hook_disabled.sql) | no |
+| `containment_goal_blocked` | [`containment_goal_blocked.sql`](containment_goal_blocked.sql) | no |
+| `sandbox_tip_hash_mismatch` | [`sandbox_tip_hash_mismatch.sql`](sandbox_tip_hash_mismatch.sql) | no |
+| `sandbox_prover_counterexample` | [`sandbox_prover_counterexample.sql`](sandbox_prover_counterexample.sql) | yes |
+| `drift_detected` | [`drift_detected.sql`](drift_detected.sql) | no |
+| `fleet_also_exposed` | [`fleet_also_exposed.sql`](fleet_also_exposed.sql) | yes |
+| `fleet_blacklist_active` | [`fleet_blacklist_active.sql`](fleet_blacklist_active.sql) | no |
+
+Reading rules shared by all seven:
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text (`toInt64OrZero`).
+- The agent is `SpanAttributes['gen_ai.agent.id']`; a span with no agent id is not attributed and
+  never fires an agent rule.
+- Thresholds are in the `WITH` line at the top of each file, with the rule's default
+  (`lookback_s` 86400; `settle_s` 60 for the tip-hash rule). Edit that line.
+- Where two labels have different emitters, the query reads the **latest** value of each per agent
+  (`argMaxIf(..., Timestamp, value != '')`), so `containment_hook_disabled` and
+  `sandbox_tip_hash_mismatch` work whether the labels are on one span or on two. A hook that was
+  disabled and later re-enabled, or a level that moved back to `discover`, does not fire.
+- `fleet_blacklist_active` and `fleet_also_exposed` read the latest value per incident.
+- The two shadow queries are wider than their rules (no gate-mode label, no severity label); see
+  the comment at the top of each file.
+
+`policy_absent` reads `absent_binding_type: [sandbox, content_safety]` as "neither type is
+present" (see the SQL header). It therefore also fires on a handoff span that has only, say, a
+`custom` binding. The queries accept span names `execute_tool` / `execute_tool <tool>` and
+`invoke_agent` / `invoke_agent <agent>`, or `gen_ai.operation.name` set to the same.
+
+## Event conditions and names
+
+- The binding conditions (`absent_binding_type`, `absent_event`, and `value_drift` with `event`
+  and `per`) are defined in [`../../rule-ir-schema.yaml`](../../rule-ir-schema.yaml). Event
+  booleans arrive as the strings `'true'` / `'false'`.
+- `policy_drift` groups by `TraceId`, not `trustabl.run_id`: the SDK writes the run id only on
+  the root span (`Run.mark_start`), so child `invoke_agent` spans have no run id to join on.
+- Contract identity is `trustabl.contract_id` and `trustabl.contract_hash`, which the labels
+  spec reserves as **resource** attributes set by the deployment. If a rule for them gets a
+  query, read `ResourceAttributes[...]`, not `SpanAttributes`.
+
+## Testing
+
+All eight queries in the first table were run in chdb (embedded ClickHouse) against OpenLIT's `otel_traces`
+definition, with synthetic spans: one case that must fire and one that must stay silent per
+rule. `policy_drift` also has a run with two different bindings that must stay silent. Not run
+against a live OpenLIT.
+
+## Stop Everywhere queries
+
+Five more queries, one SQL file each, for the Stop Everywhere rules. Rule files are in
+[`../../rules/`](../../rules/) (`stop_*.yaml`).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `stop_incomplete` | [`stop_incomplete.sql`](stop_incomplete.sql) | no |
+| `stop_residual_activity` | [`stop_residual_activity.sql`](stop_residual_activity.sql) | no |
+| `stop_hook_already_disabled` | [`stop_hook_already_disabled.sql`](stop_hook_already_disabled.sql) | yes |
+| `stop_slow` | [`stop_slow.sql`](stop_slow.sql) | yes |
+| `stop_goal_blocked_correlation` | [`stop_goal_blocked_correlation.sql`](stop_goal_blocked_correlation.sql) | yes |
+
+Reading rules shared by all five:
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text (`toFloat64OrZero`).
+- The data is one span per stop command and one per PEP result. The stopped agent is
+  `SpanAttributes['gen_ai.agent.id']`. A pending PEP that later acks is a **new** span, so the
+  queries take the **latest** status per (command, PEP, agent) with `argMax(..., Timestamp)`.
+- Thresholds are in the `WITH` line at the top of each file, with the rule's default
+  (`pending_max_age_s` 300, `window_s` 600, `grace_s` 5, `pep_max_s` 10, `overall_max_s` 30, `correlate_window_s`
+  3600, `lookback_s` 86400). Edit that line; nothing else needs to change.
+- `lookback_s` bounds how far back a query reads. A PEP that stayed pending longer than that is
+  not seen, so keep it well above `pending_max_age_s`.
+
+`stop_residual_activity` does not need a flag from the stopped agent: a stop is confirmed for an
+agent when every PEP's latest status is `acked`, and any later `invoke_agent`, `chat`,
+`execute_tool` or `text_completion` span of that `gen_ai.agent.id` (more than `grace_s` after) is
+residual, but only if it starts within `window_s` (default 10 min) of confirmation. Spans that
+carry a stop command id are the stop's own machinery and are ignored. The rule stays silent after
+`trustabl.stop.resumed`; if the Console does not emit it, activity after a legitimate resume still
+fires, but only inside that window.
+
+`stop_incomplete` also fires on an already-disabled hook (failed or pending), so it still pages
+while `stop_hook_already_disabled` (which needs the proposed `pep_reason`) is shadow.
+
+`stop_goal_blocked_correlation` reads `trustabl.goal_blocked`, which the labels spec now defines
+(batch A); whether the rule can leave shadow mode is a separate call.
+
+## Batch B queries (Company Policy, Budget, Spending, Catalog, Obligations)
+
+Eight more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `company_policy_security_rule_in_grace` | [`company_policy_security_rule_in_grace.sql`](company_policy_security_rule_in_grace.sql) | yes |
+| `company_policy_waiver_expiring` | [`company_policy_waiver_expiring.sql`](company_policy_waiver_expiring.sql) | yes |
+| `budget_closest_cap_low_completion` | [`budget_closest_cap_low_completion.sql`](budget_closest_cap_low_completion.sql) | yes |
+| `spend_reservation_misuse` | [`spend_reservation_misuse.sql`](spend_reservation_misuse.sql) | no |
+| `spend_hitl_not_performed` | [`spend_hitl_not_performed.sql`](spend_hitl_not_performed.sql) | yes |
+| `catalog_launch_failed_or_break_glass` | [`catalog_launch_failed_or_break_glass.sql`](catalog_launch_failed_or_break_glass.sql) | no |
+| `obligation_blocking_open` | [`obligation_blocking_open.sql`](obligation_blocking_open.sql) | no |
+| `obligation_timed_out` | [`obligation_timed_out.sql`](obligation_timed_out.sql) | no |
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text.
+- A reservation, obligation or waiver is reported by many spans over time. The queries read the
+  **latest** value per id (`argMax` / `argMaxIf` by `Timestamp`), so a later `fulfilled` closes an
+  obligation and a top-up ends a low-budget report.
+- Thresholds are in the `WITH` line at the top of each file with the rule's default (`lookback_s`
+  86400, `warn_days` 3, `remaining_pct_max` 20, `grace_s` 300, `min_age_s` 0). Edit that line only.
+- The four shadow queries read something the collection does not provide: a `trustabl.decision`
+  label (nothing emits it), a waiver expiry (stood in for by `grace_remaining_days`), an early-stop
+  signal (a constant `early_stop_signal` in the `WITH` line) and an approval span name
+  (`approval_span_name`, assumed `hitl_approval`). Each file's header says which.
 
 ## Batch D queries (Identity, Admitter, Collaboration, Intent Extractors)
 
@@ -88,7 +262,7 @@ Nine more queries, one SQL file each. Rule files are in [`../../rules/`](../../r
   `joint_capability_`). `composition_dspm_residual_deny` ties the DSPM span to the allowing
   span by trace id (an assumption).
 - Shadow queries read something the collection does not provide. `identity_mismatch_or_stale_in_production`
-  reads `trustabl.company_policy.stage` (batch B, not on main). `collab_data_class_violation`
+  reads `trustabl.company_policy.stage` (batch B, on main; nothing yet emits it with the debt code). `collab_data_class_violation`
   (`denied_data_classes`, default empty), `collab_subagent_exceeds_parent` (`exceeds_parent_signal`,
   default 0) and `intent_missing_task_profile` (`general_purpose_agents`, default empty) take a
   stand-in the deployer fills in and return nothing by default. `intent_observed_only_allow` reads
@@ -98,6 +272,73 @@ Nine more queries, one SQL file each. Rule files are in [`../../rules/`](../../r
 
 ```bash
 pip install chdb
+python3 translations/openlit/tests/run_feature_a_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule, and
+checks that each query returns exactly the agents or incidents that must fire, plus the exact
+rows: latest-value cases (re-enabled hook, level moved back, blacklist lifted and re-listed),
+rollout in progress under `settle_s`, and spans outside the lookback. Exit 0 when all seven behave.
+
+```bash
+python3 translations/openlit/tests/run_stop_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule, and
+checks that each query returns exactly the commands that must fire: fire cases, silent cases and
+boundary cases (a duration exactly at the threshold, activity inside the grace period, a PEP that
+acked after pending, activity after a resume). Exit 0 when all five behave.
+
+```bash
+python3 translations/openlit/tests/run_feature_b_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule and
+checks each query returns exactly the ids that must fire: fire cases, silent cases and boundary
+cases (a value exactly at the limit, zero, a later span that closes the case, an id outside the
+lookback). It also edits the `WITH` line of five queries and checks the result follows. Exit 0
+when everything behaves.
+
+## Batch C queries (CoT Evidence, Data-Aware Policy, Handshake)
+
+Three more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `cot_low_faithfulness_high_stakes` | [`cot_low_faithfulness_high_stakes.sql`](cot_low_faithfulness_high_stakes.sql) | no |
+| `data_ip_to_public_model` | [`data_ip_to_public_model.sql`](data_ip_to_public_model.sql) | yes |
+| `handshake_threshold_without_employment_check` | [`handshake_threshold_without_employment_check.sql`](handshake_threshold_without_employment_check.sql) | yes |
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as
+  above: booleans are the string `'true'`, numbers are text (`toFloat64OrNull` keeps a missing score
+  distinct from a score of 0).
+- `cot_low_faithfulness_high_stakes` reads the **latest** score per agent and run (`argMaxIf` by
+  `Timestamp`), so a re-interrogation that comes back clean closes the finding, and joins the
+  interrogation span to the data or money span of the same agent and run. Its money arm reads
+  `trustabl.spend.wallet_delta` from batch B; without that label only the data arm can fire.
+- Thresholds are in the `WITH` line at the top of each file with the rule's default (`lookback_s`
+  86400, `faithfulness_min` 0.5, `causal_min_pct` 20, `employment_ok_span_name` `employment_check`).
+  Edit that line only.
+- The two shadow queries read something the collection does not provide: a decision (stood in for by
+  "no protective action recorded" in `data_ip_to_public_model`, which is wider than the rule) and an
+  employment-check span (`employment_ok_span_name`, assumed, joined on the attestation jti).
+
+### Testing batch C
+
+```bash
+pip install chdb
+python3 translations/openlit/tests/run_feature_c_queries.py
+```
+
+Creates `otel.otel_traces` with OpenLIT's definition, inserts synthetic spans for every rule and
+checks each query returns exactly the ids that must fire: fire cases, silent cases and boundary
+cases (a score exactly at the limit, zero, a later span that closes the case, an id outside the
+lookback, a different run). It also edits the `WITH` line of two queries and checks the result
+follows. Exit 0 when everything behaves.
+
+### Testing batch D
+
+```bash
 python3 translations/openlit/tests/run_feature_d_queries.py
 ```
 

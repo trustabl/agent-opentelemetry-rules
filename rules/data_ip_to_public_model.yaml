@@ -1,0 +1,46 @@
+# trustabl.data_ip_to_public_model
+#
+# Rule for Data-Aware Policy. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl
+# OTEL Labels and Rules Complete Collection (29 Nov 2026), section 3.10 'Proprietary IP to public
+# model'.
+#
+# A customer-defined entity reaches the label as custom: and a 16-hex fingerprint of its name, never
+# the name, so the prefix test below still finds it and the rule evidence carries no secret name.
+#
+# SHADOW. The collection's trigger is "data.detected_entity starts with custom: AND
+# routing_target=public AND allow". "allow" is a decision, and the collection lists no label for
+# one: trustabl.data.action carries mask, redact, block and route_local, not allow. The query
+# stands in for it with "no protective action was recorded" (action absent), which treats a span
+# whose PEP forgot to label its action as allowed. That is wider than the rule. Once a decision
+# label exists, read it here and set shadow to false.
+
+id: trustabl.data_ip_to_public_model
+title: Proprietary data headed for a public model with no protective action recorded
+severity: high
+fix_class: data.force_local_route
+
+params:
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.data.detected_entity
+        starts_with: "custom:"
+      - field: trustabl.data.routing_target
+        eq: public
+      # Stand-in for the collection's "allow": none of mask, redact, block, route_local.
+      - field: trustabl.data.action
+        absent_or_not_in: [mask, redact, block, route_local]
+
+evidence:
+  - trustabl.data.detected_entity
+  - trustabl.data.routing_target
+  - trustabl.data.source
+  - trustabl.data.confidence
+  - gen_ai.agent.id
+
+shadow: true

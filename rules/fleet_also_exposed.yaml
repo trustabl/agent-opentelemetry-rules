@@ -1,0 +1,37 @@
+# trustabl.fleet_also_exposed
+#
+# Fleet Watch rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL
+# Labels and Rules Complete Collection, section 3.5 ("Also-exposed agents on confirmed root
+# cause": also_exposed > 0 AND incident severity >= High; action: recommend Stop Everywhere on
+# those agents).
+#
+# SHADOW. The collection defines no label for incident severity (its YAML sample reads a
+# trustabl_fleet_severity that section 2.6 does not list), and no other label name may be invented
+# here, so the "severity >= High" half cannot be read. The query fires on also_exposed > 0 alone,
+# which is wider than the rule. Set shadow to false and add the severity condition once the
+# attribute spec names a label for it.
+
+id: trustabl.fleet_also_exposed
+title: Other agents touched the same root-cause artifact
+severity: high
+fix_class: fleet.stop_also_exposed
+
+params:
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  window: latest_per_incident
+  condition:
+    field: trustabl.fleet.also_exposed
+    gt: 0
+
+evidence:
+  - trustabl.fleet.incident_id
+  - trustabl.fleet.top_correlation
+  - trustabl.fleet.correlation_rank
+  - trustabl.fleet.also_exposed
+
+shadow: true

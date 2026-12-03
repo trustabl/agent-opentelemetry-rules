@@ -3,8 +3,8 @@
 -- Rule source: ../../rules/identity_mismatch_or_stale_in_production.yaml
 -- Fires per agent id with a span carrying debt_code IDENTITY_STALE or IDENTITY_NEQ_RUNTIME on a
 -- span that also carries trustabl.company_policy.stage = 'production'. That stage label is the
--- collection's only stage label (section 2.3) and comes from batch B, not main: until that
--- merges and the control plane puts both on one span, this returns nothing.
+-- collection's only stage label (section 2.3) and comes from batch B (on main): until
+-- the control plane puts both on one span, this returns nothing.
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at
 --   github.com/openlit/openlit commit 463a1c1b3cd72a94fab4155efe0f28d90d87fe95
 --   (table `otel_traces`, the OpenTelemetry ClickHouse exporter layout).

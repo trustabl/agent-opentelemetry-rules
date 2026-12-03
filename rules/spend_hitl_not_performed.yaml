@@ -1,0 +1,42 @@
+# trustabl.spend_hitl_not_performed
+#
+# Rule for Spending Controls. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.7 'HITL required but not performed'.
+#
+# SHADOW. The collection's trigger is "spend.hitl_required=true AND no approval span". The
+# collection lists no label or span for the approval, so no producer exists. The query looks for a
+# span named by the parameter approval_span_name (default hitl_approval) with the same
+# trustabl.spend.reservation_id. That span name is an ASSUMPTION, not the collection's. Set it to
+# the span the approval actually produces, then set shadow to false.
+
+id: trustabl.spend_hitl_not_performed
+title: A spend needed human review and no approval was recorded
+severity: high
+fix_class: spend.require_hitl
+
+params:
+  approval_span_name:
+    default: hitl_approval
+    description: Name of the span that records the approval. Assumed; no producer is listed.
+  grace_s:
+    default: 300
+    description: Seconds to wait for an approval before reporting.
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.spend.hitl_required
+        eq: true
+      - field: trustabl.spend.reservation_id
+        present: true
+      - no_span_named: approval_span_name
+        with_same: trustabl.spend.reservation_id
+      - age_gt: grace_s
+
+evidence:
+  - trustabl.spend.reservation_id
+  - trustabl.spend.function_tag
+  - gen_ai.agent.id
+
+shadow: true
