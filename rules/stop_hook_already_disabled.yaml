@@ -1,0 +1,29 @@
+# trustabl.stop_hook_already_disabled
+#
+# Stop Everywhere rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Stop Everywhere
+# brief, section 7 ("Surface already-disabled hooks as a distinct condition") and section 9
+# ("Already-disabled hooks are reported as Failed/Pending rather than silent success").
+#
+# SHADOW. Reads trustabl.stop.pep_reason, a PROPOSED label: the collection has no way to say why a
+# PEP is failed or pending, and no already-disabled signal. Set shadow to false once the label is
+# accepted into the attribute spec. Until then stop_incomplete, which needs only collection labels,
+# still pages on the same PEP (it is failed or pending).
+
+id: trustabl.stop_hook_already_disabled
+title: Hooks were already disabled before the stop
+severity: high
+fix_class: stop.restore_hooks
+
+when:
+  span: stop_pep
+  condition:
+    field: trustabl.stop.pep_reason
+    eq: already_disabled
+
+evidence:
+  - trustabl.stop.command_id
+  - trustabl.pep
+  - trustabl.stop.pep_status
+  - gen_ai.agent.id
+
+shadow: true

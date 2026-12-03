@@ -54,13 +54,19 @@ payload_layer_2_process_and_authority:
     agents (memo §11).
   default: always_present_on_hardened_agents
   attributes:
+    # Where the labels SDK writes these two (python/.../spans.py, run.py):
+    #   mark_tool_span:      `if step_index is not None: span.set_attribute(keys.STEP_INDEX, step_index)`
+    #                        `if run_id is not None: span.set_attribute(keys.RUN_ID, run_id)`
+    #   mark_retrieval_span: the same two guarded writes
+    #   Run.mark_start:      "Stamp the run identity on the root span."
+    # step_index is never written on invoke_agent spans.
     - name: trustabl.step_index
-      on_span: all run steps
+      on_span: tool spans (execute_tool) and retrieval spans, only when the caller passes it
       type: integer
       purpose: Order survives OTLP batch splits.
 
     - name: trustabl.run_id
-      on_span: root
+      on_span: root span (Run.mark_start); also tool and retrieval spans when the caller passes it
       type: string
       purpose: One user task.
 
@@ -91,26 +97,53 @@ payload_layer_2_process_and_authority:
       type: integer
       purpose: Retry count.
 
-    # The contract.* and constraint.* attributes below are NOT emitted by the
-    # labels SDK and are not defined in its spec/keys.json (which reserves
-    # trustabl.contract_id and trustabl.contract_hash as resource attributes,
-    # and trustabl.constraint.id). Names are pending a decision by the tech
-    # leads; scripts/otel-names-allowlist.txt records each one.
-    - name: trustabl.contract.id
-      on_span: invoke_agent, sandbox root
+    - name: trustabl.expected_tools
+      on_span: root (invoke_agent)
+      type: string array
+      purpose: >
+        Tool names the run was expected to use. Names only. Omitted when no
+        expectation was declared. Used by premature_termination and
+        tool_avoidance. Stored by OpenLIT's ClickHouse exporter as a JSON string.
+
+    - name: trustabl.retrieval.result_count
+      on_span: retrieval (gen_ai.operation.name = retrieval)
+      type: integer (>= 0)
+      purpose: Results the retrieval returned. Zero is written. Used by empty_retrieval_answered.
+
+    - name: trustabl.progress_marker
+      on_span: execute_tool
+      type: string (16-hex-char fixed-length hash)
+      purpose: >
+        Fingerprint of the task state after the step. The same value on
+        consecutive steps means no progress. Used by no_progress.
+
+    # RESOURCE attributes, not span attributes. The labels spec reserves them
+    # and says the deployment produces them (spec/keys.json not_emitted_here):
+    #   "trustabl.contract_id": "deployment, via OTEL_RESOURCE_ATTRIBUTES"
+    #   "trustabl.contract_hash": "deployment, via OTEL_RESOURCE_ATTRIBUTES"
+    # They are read from the resource (OpenLIT: ResourceAttributes), never from
+    # span attributes. The SDK does not emit them.
+    - name: trustabl.contract_id
+      on_resource: true
       type: string
       purpose: Name of the IR that generated the bound policy artifacts (example -- trustabl.runtime.v1).
 
+    - name: trustabl.contract_hash
+      on_resource: true
+      type: string (sha256 hex)
+      purpose: Hash of the bytes of the IR document that generated these policies.
+
+    # Not in the labels spec and not read by any rule; allowlisted in
+    # scripts/otel-names-allowlist.txt pending a tech-lead decision.
     - name: trustabl.contract.version
       on_span: invoke_agent, sandbox root
       type: string
       purpose: Semver or git sha of the contract pack.
 
-    - name: trustabl.contract.sha256
-      on_span: invoke_agent, sandbox root
-      type: string (sha256 hex)
-      purpose: Hash of the bytes of the IR document that generated these policies.
-
+    # The constraint.* attributes below are NOT emitted by the labels SDK and
+    # are not defined in its spec/keys.json (which reserves trustabl.constraint.id
+    # only). Names are pending a decision by the tech leads; the allowlist
+    # records each one.
     - name: trustabl.constraint.kind
       on_span: when a compiled limit applies
       type: enum
@@ -215,6 +248,19 @@ payload_layer_2_process_and_authority:
             §5.2.1). source=external marks a binding not generated from
             the named contract (hand-written ACS, vendor default) — never
             claim it came from an IR it didn't (memo §5.2.2).
+
+# ============================================================
+# Proposed, NOT emitted yet (used by shadow rules only)
+# ============================================================
+# These names are not in the labels spec (spec/keys.json) and are listed in
+# scripts/otel-names-allowlist.txt. Nothing produces them today.
+proposed_not_emitted:
+  - name: trustabl.tool.destination_grounded   # boolean, execute_tool, labels SDK. ungrounded_destination
+  - name: trustabl.tool.data_class             # enum (pii, phi_hipaa, pci, secrets, customer_confidential), execute_tool, labels SDK. sensitive_read_external_send
+  - name: trustabl.tool.egress                 # enum (internal, external), execute_tool, labels SDK. sensitive_read_external_send, denied_then_allowed_sink
+  - name: trustabl.tool.output_trust           # enum (trusted, untrusted), execute_tool, labels SDK. untrusted_input_privileged_call
+  - name: trustabl.tool.target_class           # enum (agent_config, ...), execute_tool, labels SDK. agent_edits_own_config
+  - name: trustabl.agent.granted_tools_count   # integer, invoke_agent, policy emitter. delegation_trust_escalation
 
 payload_layer_3_content:
   description: >
@@ -356,3 +402,80 @@ feature_labels_a:
       on_span: control-plane spans
       type: integer (>= 1)
       purpose: Rank among multiple correlations.
+
+# Stop Everywhere (pilot)
+# ============================================================
+# Emitted by the Trustabl Console, endpoint agent, hooks or launcher, not by an instrumented agent.
+# The labels SDK writes them (mark_stop_command, mark_stop_pep, mark_stop_residual,
+# mark_stop_resumed and their TypeScript and Go counterparts). The stopped agent is identified by
+# the official gen_ai.agent.id, not by a trustabl.* key. Ids and enums only; no content.
+#
+# Names marked COLLECTION are taken verbatim from section 2.7 of the Trustabl OTEL Labels and Rules
+# Complete Collection (29 Nov 2026) and the trustabl.pep row of its section 1. Names marked PROPOSED
+# are NOT in the collection: the Stop Everywhere brief needs them and they have to be accepted into
+# the attribute spec before they ship. Rules that read a PROPOSED name are shadow.
+stop_everywhere:
+  description: >
+    One span per stop command (the command span) and one per enforcement point's result (a PEP
+    span). A PEP that is pending and later acks is reported by a NEW span; a rule reads the latest
+    status per command, PEP and agent.
+  attributes:
+    - name: trustabl.stop.command_id
+      status: COLLECTION
+      on_span: command span and every PEP span
+      type: string
+      purpose: The issued stop. An id, never content.
+
+    - name: trustabl.stop.scope
+      status: COLLECTION
+      on_span: command span
+      type: enum
+      enum: [instance, class, owner]
+      purpose: How wide the stop was.
+
+    - name: trustabl.stop.pep_status
+      status: COLLECTION
+      on_span: PEP span
+      type: enum
+      enum: [acked, failed, pending]
+      purpose: Per-PEP fan-out result. The brief's stopped is acked.
+
+    - name: trustabl.stop.reversible
+      status: COLLECTION
+      on_span: command span
+      type: boolean
+      purpose: The stop can be undone.
+
+    - name: trustabl.pep
+      status: COLLECTION (first six values); PROPOSED (hooks, agt, okta, entra, ad, ans)
+      on_span: PEP span
+      type: enum
+      enum: [openshell, strands_box, mxc, hypershield, gateway, opa, hooks, agt, okta, entra, ad, ans]
+      purpose: Which enforcement point acted.
+
+    - name: trustabl.stop.pep_reason
+      status: PROPOSED
+      on_span: PEP span
+      type: enum
+      enum: [offline, already_disabled, error]
+      purpose: >
+        Why a PEP is pending or failed. Folds the brief's pending_offline and hook_already_disabled
+        into one value-bearing key. Never written with acked.
+
+    - name: trustabl.stop.duration_s
+      status: PROPOSED
+      on_span: PEP span (that PEP's time to stop) or command span, which has no trustabl.pep (overall time)
+      type: double (seconds)
+      purpose: Time to stop. The spec has no duration convention, so seconds as a decimal.
+
+    - name: trustabl.stop.residual_activity
+      status: PROPOSED
+      on_span: a span of the stopped agent, or a probe span
+      type: boolean (true)
+      purpose: The agent acted after a confirmed stop.
+
+    - name: trustabl.stop.resumed
+      status: PROPOSED
+      on_span: the resume span
+      type: boolean (true)
+      purpose: The stop was resumed (reversed); activity after it is no longer residual.
