@@ -1,0 +1,35 @@
+# trustabl.composition_emergent_enablement_refused
+#
+# Rule for Compositional Risk / Admitter. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.6 'Emergent enablement refused'.
+#
+# Reads collection labels only. Fires when the Admitter denied (trustabl.admit.verdict = deny)
+# with an expansion reason that starts with the prefix (default joint_capability_): two agents
+# that are each allowed would jointly enable something neither may do alone.
+
+id: trustabl.composition_emergent_enablement_refused
+title: The Admitter refused an emergent joint-capability path
+severity: high
+fix_class: composition.ticket_pair
+
+params:
+  reason_prefix:
+    default: joint_capability_
+    description: Prefix of trustabl.admit.expansion_reason that marks an emergent path.
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.admit.verdict
+        eq: deny
+      - field: trustabl.admit.expansion_reason
+        starts_with: reason_prefix
+
+evidence:
+  - trustabl.admit.expansion_reason
+  - trustabl.cert.id
+  - trustabl.session.band
+  - gen_ai.agent.id
+
+shadow: false

@@ -1,0 +1,30 @@
+# trustabl.collab_subagent_exceeds_parent
+#
+# Rule for Collaboration Contracts. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.13 'Subagent exceeds parent'.
+#
+# SHADOW. The collection's trigger is "subagent=true AND exceeds parent limits". No label carries
+# the parent's limits or the subagent's use of them, so the second condition is an external
+# signal. trustabl.subagent and trustabl.collab.parent_contract_id identify the pair. Set shadow to false
+# once a producer emits a limit-exceeded signal on the subagent's span.
+
+id: trustabl.collab_subagent_exceeds_parent
+title: A subagent went past the limits of the contract it was spawned under
+severity: high
+fix_class: collab.deny_subagent
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.subagent
+        eq: true
+      - external_signal: subagent_exceeds_parent_limits
+
+evidence:
+  - trustabl.collab.contract_id
+  - trustabl.collab.parent_contract_id
+  - trustabl.subagent
+  - gen_ai.agent.id
+
+shadow: true

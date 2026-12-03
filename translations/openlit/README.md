@@ -116,7 +116,7 @@ Notes:
 ## Status
 
 Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`), the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries and the three batch C queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries and the nine batch D queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's exact `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -241,6 +241,33 @@ Eight more queries, one SQL file each. Rule files are in [`../../rules/`](../../
   signal (a constant `early_stop_signal` in the `WITH` line) and an approval span name
   (`approval_span_name`, assumed `hitl_approval`). Each file's header says which.
 
+## Batch D queries (Identity, Admitter, Collaboration, Intent Extractors)
+
+Nine more queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `identity_child_wider_than_parent` | [`identity_child_wider_than_parent.sql`](identity_child_wider_than_parent.sql) | no |
+| `identity_mismatch_or_stale_in_production` | [`identity_mismatch_or_stale_in_production.sql`](identity_mismatch_or_stale_in_production.sql) | yes |
+| `composition_emergent_enablement_refused` | [`composition_emergent_enablement_refused.sql`](composition_emergent_enablement_refused.sql) | no |
+| `composition_ceiling_probe` | [`composition_ceiling_probe.sql`](composition_ceiling_probe.sql) | no |
+| `composition_dspm_residual_deny` | [`composition_dspm_residual_deny.sql`](composition_dspm_residual_deny.sql) | no |
+| `collab_data_class_violation` | [`collab_data_class_violation.sql`](collab_data_class_violation.sql) | yes |
+| `collab_subagent_exceeds_parent` | [`collab_subagent_exceeds_parent.sql`](collab_subagent_exceeds_parent.sql) | yes |
+| `intent_observed_only_allow` | [`intent_observed_only_allow.sql`](intent_observed_only_allow.sql) | yes |
+| `intent_missing_task_profile` | [`intent_missing_task_profile.sql`](intent_missing_task_profile.sql) | yes |
+
+- Rows returned = rule fired; zero rows = clean. Same table (`otel.otel_traces`) and types as above.
+- Thresholds and stand-ins are in the `WITH` line (`lookback_s` 86400, `reason_prefix`
+  `joint_capability_`). `composition_dspm_residual_deny` ties the DSPM span to the allowing
+  span by trace id (an assumption).
+- Shadow queries read something the collection does not provide. `identity_mismatch_or_stale_in_production`
+  reads `trustabl.company_policy.stage` (batch B, on main; nothing yet emits it with the debt code). `collab_data_class_violation`
+  (`denied_data_classes`, default empty), `collab_subagent_exceeds_parent` (`exceeds_parent_signal`,
+  default 0) and `intent_missing_task_profile` (`general_purpose_agents`, default empty) take a
+  stand-in the deployer fills in and return nothing by default. `intent_observed_only_allow` reads
+  `trustabl.decision`, which nothing emits.
+
 ### Testing
 
 ```bash
@@ -308,3 +335,13 @@ checks each query returns exactly the ids that must fire: fire cases, silent cas
 cases (a score exactly at the limit, zero, a later span that closes the case, an id outside the
 lookback, a different run). It also edits the `WITH` line of two queries and checks the result
 follows. Exit 0 when everything behaves.
+
+### Testing batch D
+
+```bash
+python3 translations/openlit/tests/run_feature_d_queries.py
+```
+
+Checks each query returns exactly the ids that must fire (fire, silent and boundary cases, an id
+outside the lookback), then edits the `WITH` line of four queries and checks the result follows, and
+runs the decision-dependent query with and without a decision label. Exit 0 when everything behaves.

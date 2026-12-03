@@ -183,6 +183,35 @@ example:
   shadow: false
 
 # ============================================================
+# Batch D additions (identity_*, composition_*, collab_*, intent_*)
+# ============================================================
+# Additive: no field above changes. Only conditions new in batch D are listed; params, any / all,
+# field with eq / present and external_signal are documented by the other batches.
+feature_labels_d_additions:
+  when.condition.field with in / starts_with:
+    description: >
+      in is true when the attribute equals one of a list of values; starts_with is true when it
+      starts with the value (a parameter name). Used by identity_mismatch_or_stale_in_production,
+      composition_emergent_enablement_refused and composition_ceiling_probe.
+
+  when.condition.span_in_same_trace:
+    description: >
+      True when another span of the same trace has the named attribute with a value in the list
+      (field, in). The collection does not say how an "allowed path" is tied to the span that
+      carries the DSPM verdict; the trace id is the assumption. Used by composition_dspm_residual_deny.
+
+  when.condition.no_span_with:
+    description: >
+      True when no span of the group (the window) has the named attribute with a value in the list.
+      Used by intent_observed_only_allow, with the window per trace and intent rule id.
+
+  when.window.per_trace_id / per_trace_id_and_intent_rule_id:
+    description: The condition is judged over all spans of one trace (and rule id), not one span.
+
+  when.condition.field with present false:
+    description: True when the attribute is absent. Used by intent_missing_task_profile.
+
+# ============================================================
 # Stop Everywhere additions (rules/stop_*.yaml)
 # Feature labels batch A (rules/containment_*, sandbox_*, drift_detected, fleet_*) and batch B (rules/company_policy_*, budget_*, spend_*, catalog_*, obligation_*) and batch C (rules/cot_*, data_ip_*, handshake_*) use the same block.
 # ============================================================
@@ -334,6 +363,16 @@ authored:
   # DSPM addendum (memo DSPM §5)
   - trustabl.dspm_unbound           # rules/dspm_unbound.yaml
   - trustabl.denied_then_answered   # rules/denied_then_answered.yaml
+  # Batch D: Agentic Identity, Compositional Risk / Admitter, Collaboration, Intent Extractors
+  - trustabl.identity_child_wider_than_parent            # rules/identity_child_wider_than_parent.yaml
+  - trustabl.identity_mismatch_or_stale_in_production    # rules/identity_mismatch_or_stale_in_production.yaml  (shadow: true)
+  - trustabl.composition_emergent_enablement_refused     # rules/composition_emergent_enablement_refused.yaml
+  - trustabl.composition_ceiling_probe                   # rules/composition_ceiling_probe.yaml
+  - trustabl.composition_dspm_residual_deny              # rules/composition_dspm_residual_deny.yaml
+  - trustabl.collab_data_class_violation                 # rules/collab_data_class_violation.yaml  (shadow: true)
+  - trustabl.collab_subagent_exceeds_parent              # rules/collab_subagent_exceeds_parent.yaml  (shadow: true)
+  - trustabl.intent_observed_only_allow                  # rules/intent_observed_only_allow.yaml  (shadow: true)
+  - trustabl.intent_missing_task_profile                 # rules/intent_missing_task_profile.yaml  (shadow: true)
   # Batch B: Company Policy, Budget + Spending Controls, Agent Catalog, Obligations
   - trustabl.company_policy_security_rule_in_grace  # rules/company_policy_security_rule_in_grace.yaml  (shadow: true)
   - trustabl.company_policy_waiver_expiring         # rules/company_policy_waiver_expiring.yaml  (shadow: true)
