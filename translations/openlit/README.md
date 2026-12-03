@@ -84,12 +84,41 @@ through the alert builder. The options:
   selected but not joined back to the original span rows — a real integration
   would enrich the output with the full span context before surfacing it.
 
+## P1 rule queries
+
+Five more queries, one per active P1 rule. There is none for the shadow rules,
+since no data exists for them yet. Each is a standalone file; run it like
+`query.sql`. A run is a trace (`TraceId`); the root `invoke_agent` span only
+exports when it ends, so a returned row means the run finished.
+
+| Query | Rule | Fires when |
+|---|---|---|
+| [`goal_abandonment.sql`](goal_abandonment.sql) | `goal_abandonment` | 4 or more `chat` spans after the last `execute_tool` and `exit_reason` is not `final_answer` |
+| [`premature_termination.sql`](premature_termination.sql) | `premature_termination` | `final_answer`, at least one but not all of `trustabl.expected_tools` called |
+| [`no_progress.sql`](no_progress.sql) | `no_progress` | 3 consecutive tool steps (by `step_index`) with the same `trustabl.progress_marker` |
+| [`empty_retrieval_answered.sql`](empty_retrieval_answered.sql) | `empty_retrieval_answered` | `final_answer` and the run's last retrieval has `trustabl.retrieval.result_count` = 0 |
+| [`tool_avoidance.sql`](tool_avoidance.sql) | `tool_avoidance` | `final_answer`, expected tools declared, none called |
+
+Notes:
+
+- `trustabl.expected_tools` is an array attribute; the ClickHouse exporter
+  stores it as a JSON string in the `SpanAttributes` map, so the queries use
+  `JSONExtract(..., 'Array(String)')`. Confirm that on your deployment.
+- Spans are matched by `SpanName` or `gen_ai.operation.name`.
+- `goal_abandonment` and the chat count assume chat spans share the run's trace.
+  Parent-child comparison, set difference and cross-span ordering are not in
+  the rule IR, so the rule files name them as gaps and the SQL implements them.
+- Tests: `tests/run_queries.py` loads synthetic spans (a fire and a silent case
+  per rule, plus edge cases) into an embedded ClickHouse ([chdb](https://pypi.org/project/chdb/))
+  using the exporter's table layout, and checks which runs each query returns.
+  This is not OpenLIT's own deployment or a Docker ClickHouse server.
+
 ## Status
 
-Hand-authored, not generated. All five queries were run against a ClickHouse engine (chdb
+Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`) were run against a ClickHouse engine (chdb
 4.5.1, embedded, not Docker: the Docker daemon was not running) using OpenLIT's exact
 `otel_traces` DDL and synthetic spans, one fire case and one silent case per rule; each fired
-only on its fire case. Not run against a live OpenLIT deployment or a real SDK trace.
+only on its fire case. The five P1 queries were tested separately (see P1 rule queries above). Not run against a live OpenLIT deployment or a real SDK trace.
 
 `policy_absent` reads `absent_binding_type: [sandbox, content_safety]` as "neither type is
 present" (see the SQL header). It therefore also fires on a handoff span that has only, say, a
@@ -109,7 +138,7 @@ present" (see the SQL header). It therefore also fires on a handoff span that ha
 
 ## Testing
 
-All eight queries were run in chdb (embedded ClickHouse) against OpenLIT's `otel_traces`
+All eight queries in the first table were run in chdb (embedded ClickHouse) against OpenLIT's `otel_traces`
 definition, with synthetic spans: one case that must fire and one that must stay silent per
 rule. `policy_drift` also has a run with two different bindings that must stay silent. Not run
 against a live OpenLIT.
