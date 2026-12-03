@@ -184,7 +184,7 @@ example:
 
 # ============================================================
 # Stop Everywhere additions (rules/stop_*.yaml)
-# Feature labels batch A (rules/containment_*, sandbox_*, drift_detected, fleet_*) and batch B (rules/company_policy_*, budget_*, spend_*, catalog_*, obligation_*) use the same block.
+# Feature labels batch A (rules/containment_*, sandbox_*, drift_detected, fleet_*) and batch B (rules/company_policy_*, budget_*, spend_*, catalog_*, obligation_*) and batch C (rules/cot_*, data_ip_*, handshake_*) use the same block.
 # ============================================================
 # Additive: no field above changes. Each item below is documentation for the rules that use it.
 stop_everywhere_additions:
@@ -294,6 +294,29 @@ stop_everywhere_additions:
       A condition the collection names but gives no label or producer for. A rule that uses it is
       shadow. Used by budget_closest_cap_low_completion.
 
+  # Added by feature labels batch C (rules/cot_*, data_ip_*, handshake_*)
+  when.condition.field with nonzero, starts_with, absent_or_not_in:
+    description: >
+      nonzero is true when the attribute is set and not zero; starts_with is a string prefix test;
+      absent_or_not_in is true when the attribute is unset or not one of the listed values. eq,
+      lt and present are as above. Used by the batch C rules.
+
+  when.window.latest_value_per_agent_and_run:
+    description: >
+      The condition reads the latest value of each field per gen_ai.agent.id and trustabl.run_id,
+      and ORs / ANDs across the spans of that group, so a measure on one span and the action it
+      judges on another are joined. A span with no run id joins on the agent alone. Used by
+      cot_low_faithfulness_high_stakes.
+
+  when.window.per_attestation_jti:
+    description: One group per trustabl.attestation.jti. Used by handshake_threshold_without_employment_check.
+
+  when.condition.before_first:
+    description: >
+      Used with no_span_named / with_same: narrows the check to spans earlier than the first span
+      carrying the named attribute. Used by handshake_threshold_without_employment_check; the span
+      name is an assumption there, so the rule is shadow.
+
 # ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
@@ -348,3 +371,8 @@ authored:
   - trustabl.denied_then_allowed_sink       # rules/denied_then_allowed_sink.yaml
   - trustabl.agent_edits_own_config         # rules/agent_edits_own_config.yaml
   - trustabl.delegation_trust_escalation    # rules/delegation_trust_escalation.yaml
+  # Batch C: CoT Evidence, Data-Aware Policy, Handshake. Digital Twin / RSI and Parameterized
+  # Templates have no rule in section 3 of the collection, so none is authored for them.
+  - trustabl.cot_low_faithfulness_high_stakes          # rules/cot_low_faithfulness_high_stakes.yaml
+  - trustabl.data_ip_to_public_model                   # rules/data_ip_to_public_model.yaml  (shadow: true)
+  - trustabl.handshake_threshold_without_employment_check  # rules/handshake_threshold_without_employment_check.yaml  (shadow: true)

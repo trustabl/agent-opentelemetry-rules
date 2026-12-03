@@ -1,0 +1,51 @@
+# trustabl.handshake_threshold_without_employment_check
+#
+# Rule for Handshake / Cross-Org Attestations. DATA, not code. Shape in ../rule-ir-schema.yaml.
+# Source: the Trustabl OTEL Labels and Rules Complete Collection (29 Nov 2026), section 3.12
+# 'Threshold handoff without employment check'.
+#
+# SHADOW. The collection's trigger is "handoff.mode=threshold AND confirmation without prior
+# employment-ok span". It lists no label or span for the employment check, so no producer exists.
+# The query looks for a span named by the parameter employment_ok_span_name (default
+# employment_check) that carries the same trustabl.attestation.jti and is earlier than the
+# confirmation. That span name, and joining on the jti, are ASSUMPTIONS, not the collection's. Set
+# them to what the check actually produces, then set shadow to false.
+#
+# A confirmation is any span carrying trustabl.confirmation.hitl (true or false: both mean the
+# private-key step happened). The threshold mode and the confirmation may be on different spans of
+# the same attestation.
+
+id: trustabl.handshake_threshold_without_employment_check
+title: A threshold handoff was confirmed with no earlier employment check
+severity: high
+fix_class: handshake.require_employment_check
+
+params:
+  employment_ok_span_name:
+    default: employment_check
+    description: Name of the span that records a passed employment check. Assumed; no producer is listed.
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  window: per_attestation_jti
+  condition:
+    all:
+      - field: trustabl.handoff.mode
+        eq: threshold
+      - field: trustabl.confirmation.hitl
+        present: true
+      - no_span_named: employment_ok_span_name
+        with_same: trustabl.attestation.jti
+        before_first: trustabl.confirmation.hitl
+
+evidence:
+  - trustabl.attestation.jti
+  - trustabl.handoff.mode
+  - trustabl.confirmation.hitl
+  - trustabl.attestation.constraints_hash
+  - gen_ai.agent.id
+
+shadow: true

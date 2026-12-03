@@ -269,6 +269,61 @@ payload_layer_3_content:
   default: off
 
 # ============================================================
+# CoT Evidence, Digital Twin, Parameterized Templates, Data-Aware Policy, Handshake (batch C)
+# ============================================================
+# Emitted by the Trustabl control plane, a PEP or an endpoint agent on spans it already creates;
+# the labels SDK writes them (mark_cot_evidence, mark_digital_twin, mark_template_binding,
+# mark_data_policy, mark_attestation and their TypeScript and Go counterparts). The agent is the
+# official gen_ai.agent.id, not a trustabl.* key. Every name and enum value is taken verbatim from
+# sections 2.12 to 2.15 and 2.17 of the Trustabl OTEL Labels and Rules Complete Collection (29 Nov
+# 2026); none is proposed or renamed. Ids, hashes, enums, numbers and booleans only; no content.
+feature_labels_c:
+  cot_evidence:
+    - {name: trustabl.cot.present, type: boolean, purpose: CoT emitted.}
+    - {name: trustabl.cot.faithfulness_score, type: number 0-1, purpose: Behavioral faithfulness.}
+    - {name: trustabl.cot.causal_load_bearing_pct, type: number 0-100, purpose: White-box measurement.}
+    - {name: trustabl.cot.early_answer, type: boolean, purpose: Early-answer detection.}
+    - name: trustabl.cot.verifier_result
+      type: enum
+      enum: [pass, fail]
+      purpose: Probe or symbolic result.
+    - {name: trustabl.ebte.finding_id, type: string (id), purpose: Qualitative finding.}
+    - {name: trustabl.composition_risk.annotation, type: string (lower snake case tag), purpose: Emergent risk tag. The collection gives one example and no closed list.}
+  digital_twin:
+    - {name: trustabl.twin.run_id, type: string (id), purpose: Twin execution.}
+    - {name: trustabl.twin.expansion_count, type: integer, purpose: Unauthorized joints found.}
+    - {name: trustabl.twin.utility_delta_pct, type: number (may be negative), purpose: Task-success change.}
+    - {name: trustabl.rsi.iteration, type: integer, purpose: RSI loop count.}
+    - {name: trustabl.rsi.accepted, type: boolean, purpose: Clean bill of health.}
+  templates:
+    - {name: trustabl.template.id, type: string (id), purpose: Template.}
+    - {name: trustabl.template.version, type: string (id), purpose: Version at bind.}
+    - {name: trustabl.specialization.hash, type: string (sha256 hex), purpose: Canonical bundle.}
+    - {name: trustabl.specialization.build_time, type: boolean, purpose: Pinned at build (true) or at launch (false).}
+    - {name: trustabl.exception.clause_id, type: string (id), purpose: Explicit exception applied.}
+  data_aware:
+    - {name: trustabl.data.detected_entity, type: string (standard entity class, or custom: and a 16-hex fingerprint of the customer-defined name), purpose: What was found. Never the name, never the value.}
+    - name: trustabl.data.action
+      type: enum
+      enum: [mask, redact, block, route_local]
+      purpose: Decision.
+    - name: trustabl.data.routing_target
+      type: enum
+      enum: [local_model, public]
+      purpose: Model routing.
+    - {name: trustabl.data.confidence, type: number 0-1, purpose: Detection confidence.}
+    - name: trustabl.data.source
+      type: enum
+      enum: [presidio, purview, schema]
+      purpose: Label origin.
+  handshake:
+    - {name: trustabl.attestation.jti, type: string (id), purpose: Revocation id.}
+    - {name: trustabl.attestation.constraints_hash, type: string (sha256 hex), purpose: Disclosed bounds.}
+    - {name: trustabl.handoff.mode, type: string (lower snake case tag), purpose: Boundary stop. Not the run hand-off id trustabl.handoff_id.}
+    - {name: trustabl.good_citizen.policy_hash, type: string (sha256 hex), purpose: Pinned provider terms.}
+    - {name: trustabl.confirmation.hitl, type: boolean, purpose: Private-key step required a human in the loop.}
+
+# ============================================================
 # Company Policy, Budget, Spending Controls, Agent Catalog, Obligations (batch B)
 # ============================================================
 # Emitted by the Trustabl control plane or Console on spans it already creates; the labels SDK

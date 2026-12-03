@@ -101,6 +101,10 @@ ENUM_FOR = {
     "trustabl.stop.pep_status": "stop_pep_status",
     "trustabl.pep": "pep",
     "trustabl.stop.pep_reason": "stop_pep_reason",
+    "trustabl.cot.verifier_result": "cot_verifier_result",
+    "trustabl.data.action": "data_action",
+    "trustabl.data.routing_target": "data_routing_target",
+    "trustabl.data.source": "data_source",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
