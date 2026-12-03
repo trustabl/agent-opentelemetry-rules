@@ -23,11 +23,12 @@ data so any observability backend can evaluate it against live agent trace data.
 - [`attribute-profile.yaml`](attribute-profile.yaml) — the v0.1 `trustabl.*`
   span attribute and event reference.
 - [`rule-ir-schema.yaml`](rule-ir-schema.yaml) — the rule YAML shape reference.
-- [`rules/`](rules/) — all twelve v0.1 rules, each as a YAML file:
+- [`rules/`](rules/) — twenty-four rules, each as a YAML file: the twelve v0.1 rules:
   `tool_loop`, `retry_storm`, `policy_absent`, `policy_drift`,
   `contract_drift`, `irreversible_unguarded`, `constraint_hit` (shadow),
   `false_idempotent`, `handoff_unbound`, `instrumentation_degraded`,
-  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered`.
+  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered`;
+  and twelve P1 rules (five active, seven shadow), listed in the P1 table below.
 - [`translations/`](translations/) — worked translations of the rules into
   vendor-native formats. Confidence varies by backend — see each subdirectory's
   own README for specifics:
@@ -46,16 +47,23 @@ data so any observability backend can evaluate it against live agent trace data.
   - [`translations/langsmith/`](translations/langsmith/) — a saved-filter
     query. **Most speculative of the seven** — LangSmith's filter grammar
     cannot fully express the sliding-window condition in one filter.
-  - [`translations/openlit/`](translations/openlit/) — a ClickHouse SQL
-    detection query against OpenLIT's `otel_traces` table. Uses an exact
-    call-count window via `row_number()` — closer to the rule's intent than
-    the time-window approximation in the Grafana/Datadog packs.
-- [`scripts/`](scripts/) — `create-datadog-monitor.py`: translates any rule
-  YAML into a Datadog composite monitor via the Monitors API.
+  - [`translations/openlit/`](translations/openlit/) — ClickHouse SQL
+    detection queries against OpenLIT's `otel_traces` table, for `tool_loop`,
+    `retry_storm`, `false_idempotent`, `policy_absent`, `handoff_unbound`,
+    `instrumentation_degraded`, `dspm_unbound` and `policy_drift`, plus the five active
+    P1 rules (`goal_abandonment`, `premature_termination`, `no_progress`,
+    `empty_retrieval_answered`, `tool_avoidance`).
+    `tool_loop` uses an exact call-count window via `row_number()` — closer to
+    the rule's intent than the time-window approximation in the Grafana/Datadog
+    packs.
+- [`scripts/`](scripts/) — `create-datadog-monitor.py` posts the `tool_loop` monitor JSON
+  ([`translations/datadog/monitor.json`](translations/datadog/monitor.json)) to the Datadog
+  Monitors API; it does not read rule YAML and handles no other rule.
+  `check-otel-names.py` checks every `trustabl.*` name against the labels spec.
 
 ## v0.1 rules
 
-All twelve rules are authored as YAML files in [`rules/`](rules/), each
+The first twelve rules are authored as YAML files in [`rules/`](rules/), each
 following the shape defined in [`rule-ir-schema.yaml`](rule-ir-schema.yaml):
 
 | Rule | Severity | Fix class | Shadow |
@@ -76,9 +84,161 @@ following the shape defined in [`rule-ir-schema.yaml`](rule-ir-schema.yaml):
 `constraint_hit` is shadow-only: constraint fires are expected behavior, not a
 defect — the rule surfaces them for trend analysis without paging anyone.
 
-The Grafana translation in [`translations/grafana/`](translations/grafana/) is
-fully worked for `tool_loop`. The other eleven rules follow the same mapping;
-translating them is the next translation-pack slice.
+The Grafana, Datadog, Langfuse, Dunetrace, Phoenix and LangSmith packs translate
+`tool_loop` only. The Grafana mapping table describes `tool_loop`; the other rules do not
+follow it. The OpenLIT pack covers eight rules (see above), each with its own reading
+documented in its SQL header.
+
+## Names
+
+Attribute and event names follow the labels spec (`spec/keys.json` in
+`agent-reliability-otel-labels`); `scripts/check-otel-names.py` enforces it. Contract identity
+is `trustabl.contract_id` and `trustabl.contract_hash`: the spec reserves both as **resource**
+attributes that the deployment sets through `OTEL_RESOURCE_ATTRIBUTES`; the SDK does not write
+them. `trustabl.contract.version` and the `trustabl.constraint.*` names are not in the spec and
+are allowlisted in `scripts/otel-names-allowlist.txt` until the tech leads decide them. Event
+conditions (`absent_binding_type`, `absent_event`, `value_drift` per key) are defined in
+`rule-ir-schema.yaml`.
+
+## Rule status
+
+"Works" means the data the rule reads is written by the labels SDK and the names match the
+spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans only.
+
+| Rule | Status | OpenLIT query |
+|------|--------|---------------|
+| `tool_loop` | works | yes |
+| `retry_storm` | works | yes |
+| `false_idempotent` | works | yes |
+| `policy_absent` | works | yes |
+| `handoff_unbound` | works | yes |
+| `instrumentation_degraded` | works | yes |
+| `dspm_unbound` | works | yes |
+| `policy_drift` | works | yes |
+| `contract_drift` | needs deployment to set the resource attributes | no |
+| `irreversible_unguarded` | needs constraint data (policy emitter); fires wrongly if enabled now | no |
+| `constraint_hit` | needs constraint data (policy emitter) | no |
+| `denied_then_answered` | needs constraint data (policy emitter) | no |
+
+What each rule catches and whether it works today:
+[`docs/rule-business-value.md`](docs/rule-business-value.md).
+
+## P1 rules
+
+Twelve more rules, from the OpenLIT integration plan. The five active ones use
+only names the labels spec defines (three were added to it: `trustabl.expected_tools`,
+`trustabl.retrieval.result_count`, `trustabl.progress_marker`) and have an
+[OpenLIT query](translations/openlit/). The seven **shadow** rules need labels or
+policy data that nothing emits yet; their names are proposed, not defined, and
+are listed in [`scripts/otel-names-allowlist.txt`](scripts/otel-names-allowlist.txt).
+
+| Rule | Severity | Fix class | Shadow |
+|------|----------|-----------|--------|
+| [`goal_abandonment`](rules/goal_abandonment.yaml) | medium | `agent.cap_steps` | no |
+| [`premature_termination`](rules/premature_termination.yaml) | medium | `agent.complete_expected_steps` | no |
+| [`no_progress`](rules/no_progress.yaml) | high | `agent.cap_steps` | no |
+| [`empty_retrieval_answered`](rules/empty_retrieval_answered.yaml) | high | `agent.require_grounding` | no |
+| [`tool_avoidance`](rules/tool_avoidance.yaml) | medium | `agent.require_tool_use` | no |
+| [`ungrounded_destination`](rules/ungrounded_destination.yaml) | high | `policy.require_grounded_destination` | **yes** |
+| [`sensitive_read_external_send`](rules/sensitive_read_external_send.yaml) | critical | `policy.restrict_egress` | **yes** |
+| [`untrusted_input_privileged_call`](rules/untrusted_input_privileged_call.yaml) | high | `policy.gate_privileged_call` | **yes** |
+| [`repeated_policy_denials`](rules/repeated_policy_denials.yaml) | high | `policy.stop_on_repeated_denial` | **yes** |
+| [`denied_then_allowed_sink`](rules/denied_then_allowed_sink.yaml) | critical | `policy.close_sink_bypass` | **yes** |
+| [`agent_edits_own_config`](rules/agent_edits_own_config.yaml) | critical | `policy.protect_agent_config` | **yes** |
+| [`delegation_trust_escalation`](rules/delegation_trust_escalation.yaml) | high | `policy.narrow_delegation` | **yes** |
+
+That makes 24 rules, 8 of them shadow (the 7 above and `constraint_hit`).
+
+## Stop Everywhere rules
+
+Five rules for the Stop Everywhere feature (one action that stops an agent at every enforcement
+point, PEP, and proves it). They read the `trustabl.stop.*` and `trustabl.pep` labels, which the
+labels SDK writes (`agent-reliability-otel-labels`, branch `feat/stop-everywhere-labels`). The
+stopped agent is `gen_ai.agent.id`. Each rule takes its thresholds as parameters with a stated
+default (the `params` block in the rule file; the OpenLIT queries put them in one `WITH` line).
+
+`trustabl.stop.command_id`, `.scope`, `.pep_status` and `.reversible` are the names in section 2.7
+of the Trustabl OTEL Labels and Rules Complete Collection. `trustabl.stop.pep_reason`, `.duration_s`,
+`.residual_activity` and `.resumed`, and the `trustabl.pep` values `hooks`, `agt`, `okta`, `entra`,
+`ad` and `ans`, are **proposals** the collection does not have and the attribute spec has not
+accepted. A rule that reads a proposed label is shadow until it is accepted.
+
+| Rule | Severity | Fix class | Shadow | Reads |
+|------|----------|-----------|--------|-------|
+| [`stop_incomplete`](rules/stop_incomplete.yaml) | high | `stop.complete_or_escalate` | no | collection labels only |
+| [`stop_residual_activity`](rules/stop_residual_activity.yaml) | critical | `stop.investigate_residual` | no | collection labels, within `window_s` (10 min) of confirmation; proposed `resumed` and `residual_activity` refine it |
+| [`stop_hook_already_disabled`](rules/stop_hook_already_disabled.yaml) | high | `stop.restore_hooks` | **yes** | proposed `pep_reason` |
+| [`stop_slow`](rules/stop_slow.yaml) | medium | `stop.investigate_latency` | **yes** | proposed `duration_s` |
+| [`stop_goal_blocked_correlation`](rules/stop_goal_blocked_correlation.yaml) | low | `stop.review_goal_blocked` | **yes** | `trustabl.goal_blocked`, which nothing emits yet |
+
+OpenLIT queries for all five are in [`translations/openlit/`](translations/openlit/) and were run
+in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, a
+fire and a silent case each (`translations/openlit/tests/run_stop_queries.py`). Not run against a
+live OpenLIT or a real SDK trace. Details in
+[`translations/openlit/README.md`](translations/openlit/README.md).
+
+## Feature-label rules, batch A
+
+Seven rules for Graduated Containment, Sandbox Policy Assurance, Contract-Drift Alerts and Fleet
+Watch, from section 3 of the Trustabl OTEL Labels and Rules Complete Collection. They read the
+labels the SDK writes (`agent-reliability-otel-labels`, branch `feat/feature-labels-a`), which are
+sections 2.1, 2.4, 2.5 and 2.6 of the collection. The agent is `gen_ai.agent.id`. None of these
+labels is in the attribute spec yet, so they need to be accepted there before the rules ship. Each
+rule takes its thresholds as parameters with a stated default (the `params` block in the rule file;
+the OpenLIT queries put them in one `WITH` line).
+
+| Rule | Severity | Fix class | Shadow | Reads |
+|------|----------|-----------|--------|-------|
+| [`containment_hook_disabled`](rules/containment_hook_disabled.yaml) | high | `containment.restore_hooks` | no | latest `hook.status` and `containment_level` per agent |
+| [`containment_goal_blocked`](rules/containment_goal_blocked.yaml) | low | `containment.review_ceiling` | no | `goal_blocked` |
+| [`sandbox_tip_hash_mismatch`](rules/sandbox_tip_hash_mismatch.yaml) | high | `sandbox.reattest_policy` | no | latest `sandbox.tip_hash` and `sandbox.loaded_hash` per agent; `settle_s` (60) |
+| [`sandbox_prover_counterexample`](rules/sandbox_prover_counterexample.yaml) | high | `sandbox.block_promotion` | **yes** | `sandbox.prover_result`; the gate mode has no label |
+| [`drift_detected`](rules/drift_detected.yaml) | high | `drift.investigate` | no | `drift.detected`, `drift.pep` |
+| [`fleet_also_exposed`](rules/fleet_also_exposed.yaml) | high | `fleet.stop_also_exposed` | **yes** | `fleet.also_exposed`; incident severity has no label |
+| [`fleet_blacklist_active`](rules/fleet_blacklist_active.yaml) | low | `fleet.confirm_spawn_deny` | no | latest `fleet.blacklist_active` per incident |
+
+A rule that needs a signal the collection has no label for is shadow, and its query is wider than
+the rule says. `sandbox_prover_counterexample` needs the gate mode; `fleet_also_exposed` needs the
+incident severity. `rules/contract_drift.yaml` (a contract SHA changing mid-run) is a different
+rule from `drift_detected` (the explicit drift flag).
+
+The Stop Everywhere rule `stop_goal_blocked_correlation` (shadow, branch
+`feat/stop-everywhere-labels`) reads `trustabl.goal_blocked`; these labels are what emits it.
+
+OpenLIT queries for all seven are in [`translations/openlit/`](translations/openlit/) and were run
+in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, a
+fire and a silent case each (`translations/openlit/tests/run_feature_a_queries.py`). Not run
+against a live OpenLIT or a real SDK trace.
+
+## Company Policy, Budget, Spending, Catalog and Obligations rules (batch B)
+
+Eight rules for four control-plane features. They read labels the labels SDK writes
+(`agent-reliability-otel-labels`, branch `feat/feature-labels-b`); every label name and value is the
+one in sections 2.3, 2.9, 2.11 and 2.16 of the Trustabl OTEL Labels and Rules Complete Collection
+(29 Nov 2026). The agent is `gen_ai.agent.id`. Thresholds are parameters with a stated default (the
+`params` block in the rule file; the OpenLIT queries put them in one `WITH` line). A rule is shadow
+when the collection's trigger needs a signal that no listed label or producer carries.
+
+| Rule | Severity | Fix class | Shadow | Why shadow |
+|------|----------|-----------|--------|------------|
+| [`company_policy_security_rule_in_grace`](rules/company_policy_security_rule_in_grace.yaml) | critical | `company_policy.remediate_in_grace` | **yes** | needs a decision (`allow`); no label carries it |
+| [`company_policy_waiver_expiring`](rules/company_policy_waiver_expiring.yaml) | medium | `company_policy.renew_or_fix_waiver` | **yes** | no waiver-expiry label; stand-in is `grace_remaining_days` |
+| [`budget_closest_cap_low_completion`](rules/budget_closest_cap_low_completion.yaml) | medium | `budget.recommend_early_stop` | **yes** | no early-stop signal; stand-in constant in the query |
+| [`spend_reservation_misuse`](rules/spend_reservation_misuse.yaml) | critical | `spend.freeze_funding` | no | |
+| [`spend_hitl_not_performed`](rules/spend_hitl_not_performed.yaml) | high | `spend.require_hitl` | **yes** | no approval span listed; span name is assumed |
+| [`catalog_launch_failed_or_break_glass`](rules/catalog_launch_failed_or_break_glass.yaml) | medium | `catalog.review_launch` | no | |
+| [`obligation_blocking_open`](rules/obligation_blocking_open.yaml) | high | `obligation.discharge` | no | |
+| [`obligation_timed_out`](rules/obligation_timed_out.yaml) | high | `obligation.escalate` | no | |
+
+`trustabl.decision`, read by the first rule, is named only in the collection's sample alert and is
+allowlisted in `scripts/otel-names-allowlist.txt`; it is not a label of this batch.
+`spend_reservation_misuse` does not see a second use of one reservation by the same agent with no
+residual sweep, because no label marks a settlement.
+
+OpenLIT queries for all eight are in [`translations/openlit/`](translations/openlit/) and were run
+in chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and synthetic spans, fire
+and silent cases for each (`translations/openlit/tests/run_feature_b_queries.py`). Not run against a
+live OpenLIT or a real SDK trace.
 
 ## CoT Evidence, Data-Aware Policy and Handshake rules (batch C)
 

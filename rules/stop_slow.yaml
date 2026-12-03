@@ -1,0 +1,46 @@
+# trustabl.stop_slow
+#
+# Stop Everywhere rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Stop Everywhere
+# brief ("Within seconds"; the Console proves the stop). No rule in the brief's section 7 covers
+# time to stop; this one is added because the brief's flow depends on it being fast.
+#
+# SHADOW. Reads trustabl.stop.duration_s (seconds, decimal), a PROPOSED label. A span that carries
+# trustabl.pep is one PEP's time to stop (pep_max_s); a span with a stop command id and no
+# trustabl.pep is the overall time (overall_max_s). A span with no duration is unknown, not slow.
+# Set shadow to false once the label is accepted into the attribute spec.
+
+id: trustabl.stop_slow
+title: A stop took longer than expected, at one PEP or overall
+severity: medium
+fix_class: stop.investigate_latency
+
+params:
+  pep_max_s:
+    default: 10
+    description: Seconds one PEP may take to stop.
+  overall_max_s:
+    default: 30
+    description: Seconds the whole stop may take.
+
+when:
+  span: stop_pep, stop_everywhere
+  condition:
+    any:
+      - all:
+          - field: trustabl.pep
+            present: true
+          - field: trustabl.stop.duration_s
+            gt: pep_max_s
+      - all:
+          - field: trustabl.pep
+            present: false
+          - field: trustabl.stop.duration_s
+            gt: overall_max_s
+
+evidence:
+  - trustabl.stop.command_id
+  - trustabl.pep
+  - trustabl.stop.duration_s
+  - gen_ai.agent.id
+
+shadow: true

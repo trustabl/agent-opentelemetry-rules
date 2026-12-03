@@ -1,0 +1,35 @@
+# trustabl.containment_goal_blocked
+#
+# Graduated Containment rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl
+# OTEL Labels and Rules Complete Collection, section 3.1 ("Goal blocked after constrain").
+#
+# The inverse of the Tightener: a constrained agent can no longer achieve something it could when
+# it was only discovered. A signal for the owner to review the ceiling or run a Tune-up, not an
+# attack. Fires once per agent with a span carrying trustabl.goal_blocked=true in the window.
+#
+# This label also makes the Stop Everywhere rule stop_goal_blocked_correlation (shadow on the
+# feat/stop-everywhere-labels branch) satisfiable: its input now has an emitter, once these labels
+# ship and the attribute spec accepts them.
+
+id: trustabl.containment_goal_blocked
+title: A constrained agent could not reach a goal it could when only discovered
+severity: low
+fix_class: containment.review_ceiling
+
+params:
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  condition:
+    field: trustabl.goal_blocked
+    eq: true
+
+evidence:
+  - gen_ai.agent.id
+  - trustabl.goal_blocked
+  - trustabl.containment_level
+
+shadow: false

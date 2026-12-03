@@ -1,0 +1,43 @@
+# trustabl.sandbox_tip_hash_mismatch
+#
+# Sandbox Policy Assurance rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the
+# Trustabl OTEL Labels and Rules Complete Collection, section 3.4 ("Policy tip-hash mismatch").
+#
+# The compiled policy's Merkle-DAG tip (tip_hash) must equal what the enforcement point loaded
+# (loaded_hash). Reads the LATEST of each per gen_ai.agent.id; when both are on one span that is
+# the same thing. A freshly compiled tip that the PEP has not loaded yet is normal, so the
+# mismatch must have held for more than settle_s seconds: since the later of the two last updates.
+# Hashes are compared as written; the label helpers only write lowercase hex.
+
+id: trustabl.sandbox_tip_hash_mismatch
+title: The loaded sandbox policy is not the compiled one
+severity: high
+fix_class: sandbox.reattest_policy
+
+params:
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+  settle_s:
+    default: 60
+    description: Seconds a mismatch must have held before it counts, so a rollout in progress is not drift.
+
+when:
+  span: any
+  window: latest_per_agent
+  condition:
+    all:
+      - field: trustabl.sandbox.tip_hash
+        present: true
+      - field: trustabl.sandbox.loaded_hash
+        present: true
+      - field: trustabl.sandbox.tip_hash
+        differs_from: trustabl.sandbox.loaded_hash
+      - stable_gt: settle_s
+
+evidence:
+  - gen_ai.agent.id
+  - trustabl.sandbox.tip_hash
+  - trustabl.sandbox.loaded_hash
+
+shadow: false

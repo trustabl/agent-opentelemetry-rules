@@ -1,0 +1,34 @@
+# trustabl.fleet_blacklist_active
+#
+# Fleet Watch rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL
+# Labels and Rules Complete Collection, section 3.5 ("Blacklist active": confirm new spawns are
+# denied the artifact).
+#
+# One finding per incident whose LATEST span carrying trustabl.fleet.blacklist_active says true,
+# so an incident whose blacklist was later reported as false (lifted) is not listed. The rule
+# confirms the temporary root-cause deny is in force; it does not verify that spawns are denied,
+# which no label in the collection reports.
+
+id: trustabl.fleet_blacklist_active
+title: A temporary root-cause deny is in force for an incident
+severity: low
+fix_class: fleet.confirm_spawn_deny
+
+params:
+  lookback_s:
+    default: 86400
+    description: How far back to read.
+
+when:
+  span: any
+  window: latest_per_incident
+  condition:
+    field: trustabl.fleet.blacklist_active
+    eq: true
+
+evidence:
+  - trustabl.fleet.incident_id
+  - trustabl.fleet.top_correlation
+  - trustabl.fleet.blacklist_active
+
+shadow: false

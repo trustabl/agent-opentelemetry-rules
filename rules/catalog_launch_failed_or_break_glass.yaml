@@ -1,0 +1,31 @@
+# trustabl.catalog_launch_failed_or_break_glass
+#
+# Rule for Agent Catalog. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.8 'Launch failure or break-glass'.
+#
+# Reads collection labels only. Fires on a launch span that failed, or that used an emergency
+# grant. A launch span that is chat_ready with no break-glass stays silent.
+
+id: trustabl.catalog_launch_failed_or_break_glass
+title: A catalog launch failed or used a break-glass grant
+severity: medium
+fix_class: catalog.review_launch
+
+when:
+  span: any
+  condition:
+    any:
+      - field: trustabl.catalog.launch_result
+        eq: failed
+      - field: trustabl.catalog.break_glass
+        eq: true
+
+evidence:
+  - trustabl.catalog.entry_id
+  - trustabl.catalog.pinned_version
+  - trustabl.catalog.grant_type
+  - trustabl.catalog.launch_result
+  - trustabl.catalog.break_glass
+  - gen_ai.agent.id
+
+shadow: false
