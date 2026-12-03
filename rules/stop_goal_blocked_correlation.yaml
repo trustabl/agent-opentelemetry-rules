@@ -4,9 +4,8 @@
 # brief, section 7 ("Correlate with goal_blocked and identity-ceiling events"). Only the goal_blocked
 # half is built: identity-ceiling events have no label in the collection to read here yet.
 #
-# SHADOW, and it will fire on nothing in a real deployment today: nothing emits
-# trustabl.goal_blocked (a collection label, section 2.1, not yet in the attribute spec; it is in
-# scripts/otel-names-allowlist.txt). Fires on an agent with a stop command when that agent had a
+# SHADOW. trustabl.goal_blocked is now defined in the labels spec (batch A); the rule stays shadow
+# until an emitter is confirmed. Fires on an agent with a stop command when that agent had a
 # span with goal_blocked=true in the correlate_window_s seconds BEFORE the stop was first reported
 # for it. A correlation to review, not an alert.
 
