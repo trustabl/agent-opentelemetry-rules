@@ -115,11 +115,11 @@ Notes:
 
 ## Status
 
-Hand-authored, not generated. Verified SQL syntax; not run against a live
-OpenLIT instance. Confidence is **medium**: the ClickHouse OTel schema is
-standardized and the query is straightforward SQL — higher confidence than
-the Phoenix or LangSmith packs, lower than Grafana/Datadog because we haven't
-confirmed against a real OpenLIT deployment.
+Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`), the five P1
+queries, the seven batch A queries and the five Stop Everywhere queries were run against a ClickHouse
+engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's exact `otel_traces` DDL and synthetic spans,
+one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
+The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
 
 ## Batch A queries (Graduated Containment, Sandbox Assurance, Contract-Drift, Fleet Watch)
 
@@ -150,11 +150,6 @@ Reading rules shared by all seven:
 - `fleet_blacklist_active` and `fleet_also_exposed` read the latest value per incident.
 - The two shadow queries are wider than their rules (no gate-mode label, no severity label); see
   the comment at the top of each file.
-
-Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`) were run against a ClickHouse engine (chdb
-4.5.1, embedded, not Docker: the Docker daemon was not running) using OpenLIT's exact
-`otel_traces` DDL and synthetic spans, one fire case and one silent case per rule; each fired
-only on its fire case. The five P1 queries were tested separately (see P1 rule queries above). Not run against a live OpenLIT deployment or a real SDK trace.
 
 `policy_absent` reads `absent_binding_type: [sandbox, content_safety]` as "neither type is
 present" (see the SQL header). It therefore also fires on a handoff span that has only, say, a

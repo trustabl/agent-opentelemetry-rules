@@ -183,11 +183,11 @@ example:
   shadow: false
 
 # ============================================================
-# Feature labels batch A additions (rules/containment_*, sandbox_*, drift_detected, fleet_*)
-# and Stop Everywhere additions (rules/stop_*.yaml)
+# Stop Everywhere additions (rules/stop_*.yaml)
+# Feature labels batch A (rules/containment_*, sandbox_*, drift_detected, fleet_*) uses the same block.
 # ============================================================
 # Additive: no field above changes. Each item below is documentation for the rules that use it.
-feature_labels_a_additions:
+stop_everywhere_additions:
   params:
     type: object (name -> {default, description})
     required: false
