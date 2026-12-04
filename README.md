@@ -305,6 +305,30 @@ chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and syn
 silent cases for each (`translations/openlit/tests/run_feature_d_queries.py`). Not run against a
 live OpenLIT or a real SDK trace.
 
+## Research rules, 2026-12-04
+
+Three rules from the rules research sheet (OTel track, rows dated 2026-12-04). Each reads standard
+OpenTelemetry names and existing labels only: no `trustabl.*` key was added for `error.type` or the
+`gen_ai.*` names, the labels spec is unchanged, and the standard names are listed in
+`attribute-profile.yaml` (`research_rules_standard_names`). All three are active: everything they
+read is emitted (standard attributes, `trustabl.exit_reason`, `trustabl.tool.side_effect`).
+
+| Rule | Severity | Fix class | Shadow | Source |
+|------|----------|-----------|--------|--------|
+| [`tool_error_result_answered`](rules/tool_error_result_answered.yaml) | medium | `agent.handle_tool_errors` | no | semantic-conventions-genai PR #759 |
+| [`read_named_tool_with_side_effect`](rules/read_named_tool_with_side_effect.yaml) | medium | `tool.rename_or_reclassify` | no | GHSA-32mv-32p6-9rqh (Mission MCP) |
+| [`service_tier_mismatch`](rules/service_tier_mismatch.yaml) | low | `provider.review_service_tier` | no | semantic-conventions-genai PR #718 |
+
+Each rule file states its source and its limits. New IR condition: `no_later_span`; `starts_with` now
+also takes a list parameter (see `rule-ir-schema.yaml`). `service_tier_mismatch` needed no new
+condition (`differs_from` already existed). The research sheet cites CVE-2026-142158 for the second
+rule, which neither the advisory page nor NVD (blocked) confirmed, so the GHSA is cited.
+
+OpenLIT queries are in [`translations/openlit/`](translations/openlit/) and were run in chdb with
+OpenLIT's `otel_traces` table definition and synthetic spans, fire, silent and edge cases for each
+(`translations/openlit/tests/run_research_rules_queries.py`). Not run against a live OpenLIT or a
+real SDK trace.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation
