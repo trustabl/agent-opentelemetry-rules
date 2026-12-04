@@ -1,0 +1,56 @@
+# trustabl.read_named_tool_with_side_effect
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source: GHSA-32mv-32p6-9rqh, "Compound read/write tool names can bypass Mission MCP
+# consequential-action holds" (github.com/gomission/mcp/security/advisories/GHSA-32mv-32p6-9rqh).
+# Read as raw text: names such as get_and_send_email, get_or_create_event and
+# list_and_invite_attendees were classified as low-risk reads by their name and forwarded without a
+# hold; the advisory says "Do not rely on renaming tools as a security boundary". The advisory is
+# about a name-based classifier; the rule is our runtime check of the same assumption (a read-looking
+# name that really writes), not something the advisory states. The CVE id in the research sheet
+# (CVE-2026-142158) is not in the advisory page, and NVD could not be read (blocked), so the rule
+# cites the GHSA. The sheet dates it 2026-12-02; the advisory page says published Oct 12, 2026.
+#
+# Reads gen_ai.tool.name (standard) and trustabl.tool.side_effect (existing label).
+#
+# Fires on an execute_tool span whose tool name starts with a read verb (parameter read_prefixes,
+# default get_, list_, read_, search_, fetch_, describe_) and whose side_effect is write or
+# irreversible.
+#
+# Limits:
+#   - The side effect label is what the caller declared. If it is wrong, so is the finding; the
+#     rule compares a name with a label, it does not observe the effect.
+#   - Prefix test is case sensitive and on the start of the name only: GetUser, readonly_x or
+#     x_get_y do not match unless the prefix list says so. A name with the verb mid-string is not
+#     read-named (that is the static rule's job).
+#   - A prefix is a convention, not a fact: a tool named list_ that logs a row may be labelled write
+#     on purpose. Review before blocking.
+#   - Fires per span, so a busy tool produces many hits.
+
+id: trustabl.read_named_tool_with_side_effect
+title: Tool with a read-verb name was called with a write or irreversible side effect
+severity: medium
+fix_class: tool.rename_or_reclassify
+
+params:
+  read_prefixes:
+    default: [get_, list_, read_, search_, fetch_, describe_]
+    description: Name prefixes treated as read verbs. A list; a name matches when it starts with any of them.
+
+when:
+  span: execute_tool
+  condition:
+    all:
+      - field: gen_ai.tool.name
+        starts_with: read_prefixes
+      - field: trustabl.tool.side_effect
+        in: [write, irreversible]
+
+evidence:
+  - gen_ai.tool.name
+  - trustabl.tool.side_effect
+  - trustabl.run_id
+  - trustabl.step_index
+
+shadow: false
