@@ -347,6 +347,43 @@ stop_everywhere_additions:
       name is an assumption there, so the rule is shadow.
 
 # ============================================================
+# Research rules, 2026-12-07 (rules/guard_evaluation_error.yaml, rules/nested_root_invocation.yaml)
+# ============================================================
+# Additive: no field above changes. Two conditions new in this batch.
+research_rules_2026_12_07_additions:
+  when.condition.has_event:
+    type: object (name, where)
+    description: >
+      The positive form of absent_event. True when the span has at least one event called `name`
+      whose attributes ALL equal the values in `where` (every pair must hold on the same event).
+      Event attribute values are compared as strings. Used by guard_evaluation_error, which reads
+      OpenLIT's guard.evaluation event.
+    example:
+      has_event:
+        name: guard.evaluation
+        where:
+          guard.classification: guard_error
+    used_by: guard_evaluation_error
+
+  when.condition.has_ancestor:
+    type: object (span, same_resource_attribute, stop_at_remote)
+    description: >
+      True when an ancestor of the span (its parent, that span's parent, and so on, in the same
+      trace) is a span named `span` (gen_ai.operation.name). same_resource_attribute names a
+      resource attribute that the ancestor must carry with the same, non-empty value as the span
+      (a resource-attribute equality between two spans; it is how "same process" is read, with
+      service.instance.id). The walk goes up only through spans that have that value. With
+      stop_at_remote true the walk also stops at a span that was entered from a remote caller (span
+      kind server or consumer), so a cross-process parent is never an ancestor. A missing span in
+      the chain ends the walk.
+    example:
+      has_ancestor:
+        span: invoke_agent
+        same_resource_attribute: service.instance.id
+        stop_at_remote: true
+    used_by: nested_root_invocation
+
+# ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
 authored:
@@ -415,3 +452,6 @@ authored:
   - trustabl.cot_low_faithfulness_high_stakes          # rules/cot_low_faithfulness_high_stakes.yaml
   - trustabl.data_ip_to_public_model                   # rules/data_ip_to_public_model.yaml  (shadow: true)
   - trustabl.handshake_threshold_without_employment_check  # rules/handshake_threshold_without_employment_check.yaml  (shadow: true)
+  # Research rules, 2026-12-07 (OpenLIT and standard OpenTelemetry names, no trustabl.* keys)
+  - trustabl.guard_evaluation_error        # rules/guard_evaluation_error.yaml
+  - trustabl.nested_root_invocation        # rules/nested_root_invocation.yaml

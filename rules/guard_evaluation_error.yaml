@@ -1,0 +1,47 @@
+# trustabl.guard_evaluation_error
+#
+# Research rule (rules research sheet, row of 2026-12-07, track OTel). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Source: OpenLIT docs PR #2084 (merged as commit 340f2391, "explain
+# guard_fail_open and fail-closed deny guards"), and sdk/python/src/openlit/guard/_pipeline.py at
+# that commit, read as raw text. The code confirms: when a guard that is a DENY guard raises while
+# evaluating (with guard_fail_open on), the pipeline builds GuardResult(action=DENY,
+# classification="guard_error") and _emit_otel adds a span event named "guard.evaluation" to the
+# current span with attributes guard.name, guard.phase, guard.action, guard.score,
+# guard.classification, guard.explanation and guard.latency_ms.
+#
+# Names are OpenLIT's, not Trustabl's: the event guard.evaluation and the attributes guard.* are
+# read as OpenLIT emits them. No trustabl.* key is used or added. See attribute-profile.yaml,
+# section otel_standard_and_openlit_names.
+#
+# Fires on a span that has a guard.evaluation event whose guard.classification is guard_error: a
+# guard crashed and the request was denied (fail-closed). The deny is safe, but the guard itself
+# is broken, so every request it covers is being denied for the wrong reason.
+#
+# Limits:
+#   - Fail-open guards (redact and warn) that raise are recorded by OpenLIT as an allow with an
+#     empty classification, so this rule cannot see them. The static rule from batch 11 covers
+#     that side.
+#   - With guard_fail_open off, a guard error is re-raised and no guard.evaluation event is
+#     written, so nothing is seen here.
+#   - The event is only written when a recording span is current at evaluation time; if none is,
+#     there is no event.
+
+id: trustabl.guard_evaluation_error
+title: A guard raised while evaluating and was turned into a fail-closed deny
+severity: medium
+fix_class: guard.fix_guard_runtime
+
+when:
+  span: any
+  condition:
+    has_event:
+      name: guard.evaluation
+      where:
+        guard.classification: guard_error
+
+evidence:
+  - guard.name
+  - guard.action
+  - guard.phase
+
+shadow: false

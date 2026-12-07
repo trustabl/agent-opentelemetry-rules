@@ -697,3 +697,53 @@ stop_everywhere:
       on_span: the resume span
       type: boolean (true)
       purpose: The stop was resumed (reversed); activity after it is no longer residual.
+
+# ============================================================
+# Names from standard OpenTelemetry and from OpenLIT (research rules, 2026-12-07)
+# ============================================================
+# Read by rules/guard_evaluation_error.yaml and rules/nested_root_invocation.yaml. None of these is
+# a trustabl.* label: the standard names are used as the OpenTelemetry GenAI conventions define
+# them, and the guard.* names are used as OpenLIT emits them. Nothing here is added to the labels
+# spec.
+otel_standard_and_openlit_names:
+  standard_opentelemetry:
+    - name: gen_ai.agent.invocation.root
+      on_span: invoke_agent
+      type: boolean
+      source: open-telemetry/semantic-conventions-genai PR #689, commit 366c18d5
+      purpose: >
+        true when the invocation does not run within another invocation in the same process.
+        Instrumentations never set false; absent means nested or unknown.
+    - name: gen_ai.operation.name
+      on_span: any
+      type: string
+      purpose: Identifies the invoke_agent span (and its invoke_agent ancestors).
+    - name: gen_ai.agent.name
+      on_span: invoke_agent
+      type: string
+      purpose: Evidence for nested_root_invocation.
+    - name: service.instance.id
+      on_span: resource attribute
+      type: string
+      purpose: Process identity. Two spans with the same value are read as the same process.
+  openlit_specific:
+    - name: guard.evaluation
+      kind: span event
+      source: openlit sdk/python/src/openlit/guard/_pipeline.py at commit 340f2391
+      purpose: One event per guard evaluation, written to the current span.
+    - name: guard.classification
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: guard_error when a deny guard raised and the pipeline turned it into a deny.
+    - name: guard.name
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: Which guard. Evidence.
+    - name: guard.action
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: allow, redact, warn or deny. With guard_error it is deny. Evidence.
+    - name: guard.phase
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: The phase the guard ran in (input or output). Evidence.
