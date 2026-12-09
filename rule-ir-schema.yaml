@@ -494,6 +494,8 @@ authored:
   # Research rules, 2026-12-07 (OpenLIT and standard OpenTelemetry names, no trustabl.* keys)
   - trustabl.guard_evaluation_error        # rules/guard_evaluation_error.yaml
   - trustabl.nested_root_invocation        # rules/nested_root_invocation.yaml
+  # OTEL-A (RudderBench, arXiv:2612.09477)
+  - trustabl.write_after_budget_stop       # rules/write_after_budget_stop.yaml
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)
