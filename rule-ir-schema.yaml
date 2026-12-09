@@ -347,6 +347,78 @@ stop_everywhere_additions:
       name is an assumption there, so the rule is shadow.
 
 # ============================================================
+# Research rules 2026-12-04 additions (tool_error_result_answered, read_named_tool_with_side_effect,
+# service_tier_mismatch)
+# ============================================================
+# Additive: no field above changes.
+research_rules_2026_12_04_additions:
+  when.condition.no_later_span:
+    type: object (span, with_same, field, present)
+    description: >
+      Next to a field condition in a sequence step: true when no span named `span` in the same group
+      (the run, a trace) that starts later than the matching span, and shares the value of the
+      attribute named by `with_same`, satisfies `field` / `present`. present false means the
+      attribute is unset. Later means a later span start time; equal times are not later. A tool
+      failure is "resolved" only by a later span of the same tool that did not fail. Used by
+      tool_error_result_answered.
+    example:
+      no_later_span:
+        span: execute_tool
+        with_same: gen_ai.tool.name
+        field: error.type
+        present: false
+
+  when.condition.field with starts_with, a list parameter:
+    description: >
+      starts_with (batch C) takes a parameter name. When the parameter holds a list, the condition is
+      true when the attribute starts with ANY element. A single string behaves as before. Used by
+      read_named_tool_with_side_effect (read_prefixes).
+
+  when.condition.differs_from, with present and a parameter list:
+    description: >
+      No new condition. differs_from (Stop Everywhere block) already compares two attributes and
+      needs both present; absent_or_not_in accepts a parameter name holding a list. Used by
+      service_tier_mismatch to compare the response tier with the request tier and skip a request
+      tier of auto.
+
+# ============================================================
+# Research rules, 2026-12-07 (rules/guard_evaluation_error.yaml, rules/nested_root_invocation.yaml)
+# ============================================================
+# Additive: no field above changes. Two conditions new in this batch.
+research_rules_2026_12_07_additions:
+  when.condition.has_event:
+    type: object (name, where)
+    description: >
+      The positive form of absent_event. True when the span has at least one event called `name`
+      whose attributes ALL equal the values in `where` (every pair must hold on the same event).
+      Event attribute values are compared as strings. Used by guard_evaluation_error, which reads
+      OpenLIT's guard.evaluation event.
+    example:
+      has_event:
+        name: guard.evaluation
+        where:
+          guard.classification: guard_error
+    used_by: guard_evaluation_error
+
+  when.condition.has_ancestor:
+    type: object (span, same_resource_attribute, stop_at_remote)
+    description: >
+      True when an ancestor of the span (its parent, that span's parent, and so on, in the same
+      trace) is a span named `span` (gen_ai.operation.name). same_resource_attribute names a
+      resource attribute that the ancestor must carry with the same, non-empty value as the span
+      (a resource-attribute equality between two spans; it is how "same process" is read, with
+      service.instance.id). The walk goes up only through spans that have that value. With
+      stop_at_remote true the walk also stops at a span that was entered from a remote caller (span
+      kind server or consumer), so a cross-process parent is never an ancestor. A missing span in
+      the chain ends the walk.
+    example:
+      has_ancestor:
+        span: invoke_agent
+        same_resource_attribute: service.instance.id
+        stop_at_remote: true
+    used_by: nested_root_invocation
+
+# ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
 authored:
@@ -415,6 +487,13 @@ authored:
   - trustabl.cot_low_faithfulness_high_stakes          # rules/cot_low_faithfulness_high_stakes.yaml
   - trustabl.data_ip_to_public_model                   # rules/data_ip_to_public_model.yaml  (shadow: true)
   - trustabl.handshake_threshold_without_employment_check  # rules/handshake_threshold_without_employment_check.yaml  (shadow: true)
+  # Research rules 2026-12-04 (rules research sheet, OTel track)
+  - trustabl.tool_error_result_answered          # rules/tool_error_result_answered.yaml
+  - trustabl.read_named_tool_with_side_effect    # rules/read_named_tool_with_side_effect.yaml
+  - trustabl.service_tier_mismatch               # rules/service_tier_mismatch.yaml
+  # Research rules, 2026-12-07 (OpenLIT and standard OpenTelemetry names, no trustabl.* keys)
+  - trustabl.guard_evaluation_error        # rules/guard_evaluation_error.yaml
+  - trustabl.nested_root_invocation        # rules/nested_root_invocation.yaml
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)

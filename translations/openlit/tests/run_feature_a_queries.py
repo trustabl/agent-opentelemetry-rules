@@ -17,20 +17,11 @@ from pathlib import Path
 
 from chdb import session
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from openlit_schema import DDL  # noqa: E402
+
 HERE = Path(__file__).resolve().parent.parent
 
-DDL = """
-CREATE TABLE otel.otel_traces (
-  Timestamp DateTime64(9) CODEC(Delta, ZSTD(1)),
-  TraceId String, SpanId String, ParentSpanId String, TraceState String,
-  SpanName LowCardinality(String), SpanKind LowCardinality(String),
-  ServiceName LowCardinality(String),
-  ResourceAttributes Map(LowCardinality(String), String),
-  ScopeName String, ScopeVersion String,
-  SpanAttributes Map(LowCardinality(String), String),
-  Duration Int64, StatusCode LowCardinality(String), StatusMessage String
-) ENGINE = MergeTree ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))
-"""
 
 PREFIX = "trustabl."  # kept apart so the name check sees only complete names
 OLD = 200000  # outside the 24 h lookback
