@@ -250,6 +250,33 @@ payload_layer_2_process_and_authority:
             claim it came from an IR it didn't (memo §5.2.2).
 
 # ============================================================
+# Standard OpenTelemetry names read by the research rules (2026-12-04)
+# ============================================================
+# Official semantic-convention names, used as they are. No trustabl.* key stands in for them and the
+# labels spec is not changed. The instrumentation (OpenLIT, an OTel GenAI instrumentation) writes
+# them, not the labels SDK. Both service tier names are Development stability.
+research_rules_standard_names:
+  - name: error.type
+    on_span: execute_tool (also any failed span)
+    type: string
+    purpose: >
+      Set when the operation failed. Per semantic-conventions-genai PR #759 an execute_tool span also
+      carries it when the tool RESULT reported an error (the code from the result, or _OTHER). Read by
+      tool_error_result_answered; unset means the call did not fail.
+  - name: gen_ai.tool.name
+    on_span: execute_tool
+    type: string
+    purpose: Tool name. Already a representative key above. Read by tool_error_result_answered and read_named_tool_with_side_effect.
+  - name: gen_ai.request.service_tier
+    on_span: inference (chat, generate_content, ...)
+    type: string (the provider's own value, for example auto, flex, priority)
+    purpose: Tier the request asked for. Present only when the request set one. Read by service_tier_mismatch.
+  - name: gen_ai.response.service_tier
+    on_span: inference
+    type: string (the provider's own value, for example default, priority, ON_DEMAND)
+    purpose: Tier that served the call. Present only when the provider returned one. Read by service_tier_mismatch.
+
+# ============================================================
 # Proposed, NOT emitted yet (used by shadow rules only)
 # ============================================================
 # These names are not in the labels spec (spec/keys.json) and are listed in

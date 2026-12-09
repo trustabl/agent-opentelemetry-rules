@@ -135,10 +135,33 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`), the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries and the nine batch D queries and the two 2026-12-07 research queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries and the two 2026-12-07 research-rule queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's exact `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
+
+## Research rule queries (2026-12-04)
+
+| Query | Rule | Fires on |
+|-------|------|----------|
+| [`tool_error_result_answered.sql`](tool_error_result_answered.sql) | `tool_error_result_answered` | `final_answer` run with a tool whose last failure (`error.type` set) has no later success of the same tool |
+| [`read_named_tool_with_side_effect.sql`](read_named_tool_with_side_effect.sql) | `read_named_tool_with_side_effect` | `execute_tool` span named with a read verb prefix and `side_effect` write or irreversible |
+| [`service_tier_mismatch.sql`](service_tier_mismatch.sql) | `service_tier_mismatch` | span whose response service tier differs from a request tier that is not `auto` |
+
+They read standard names (`error.type`, `gen_ai.tool.name`, `gen_ai.request.service_tier`,
+`gen_ai.response.service_tier`) from `SpanAttributes`; an unset attribute is the empty string.
+Parameters are on the `WITH` line (`lookback_s`, `read_prefixes`, `skip_request_tiers`).
+
+### Testing the research rule queries
+
+```bash
+python3 translations/openlit/tests/run_research_rules_queries.py
+```
+
+Checks each query returns exactly the traces that must fire (fire, silent and edge cases: a retry
+that succeeds, another tool's success, equal start times, a request of `auto`, a missing tier, case,
+an id outside the lookback), then edits the `WITH` line of two queries and checks the result
+follows. Exit 0 when everything behaves.
 
 ## Batch A queries (Graduated Containment, Sandbox Assurance, Contract-Drift, Fleet Watch)
 
