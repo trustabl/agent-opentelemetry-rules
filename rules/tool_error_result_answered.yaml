@@ -1,0 +1,62 @@
+# trustabl.tool_error_result_answered
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source: open-telemetry/semantic-conventions-genai PR #759 "Record tool errors reported in the
+# tool result on execute_tool" (github.com/open-telemetry/semantic-conventions-genai/pull/759,
+# merged 2026-12-04). Read as raw text: the PR says a tool failure returned as a result (not an
+# exception) is recorded on gen_ai.execute_tool with error.type set from the error code in the
+# result, or _OTHER (MCP isError now uses _OTHER, not tool_error), and that such failures "look
+# like successes today and don't show up in error rates". The rule itself (final answer after an
+# unresolved tool error) is ours; the PR does not define it.
+#
+# Reads standard names only: error.type and gen_ai.tool.name on execute_tool spans, plus the
+# existing label trustabl.exit_reason. No trustabl.* key is added for error.type.
+#
+# Fires when a run ends with exit_reason = final_answer and an execute_tool span in it has
+# error.type set, and no LATER execute_tool span of the same gen_ai.tool.name has error.type unset
+# (a success). A retry that succeeds clears that tool; a failure of tool A is not cleared by a
+# success of tool B. Later means a later span start time.
+#
+# Limits:
+#   - error.type is set for a failed execute_tool span whatever the cause, so a tool that RAISED
+#     is counted as well as one whose result reported an error. The attribute cannot tell them
+#     apart; the rule reads "the tool call failed and was never redone successfully".
+#   - The rule cannot tell whether the final answer relied on the failed call, or whether a
+#     different tool made up for it. It fires on a failure the run never resolved with the same tool.
+#   - A retry that fails differently is still a failure. A retry with an error.type that the
+#     instrumentation forgot to set looks like a success.
+#   - Parallel calls of one tool with identical start times count as not later.
+#   - error.type is Development-stability in the semantic conventions, and instrumentations that
+#     do not yet follow PR #759 leave a returned error unset, so the rule is silent for them.
+
+id: trustabl.tool_error_result_answered
+title: Run gave a final answer after a tool call that failed and was never redone successfully
+severity: medium
+fix_class: agent.handle_tool_errors
+
+when:
+  span: invoke_agent
+  window: same_run_id
+  condition:
+    sequence:
+      - span: execute_tool
+        field: error.type
+        present: true
+        no_later_span:
+          span: execute_tool
+          with_same: gen_ai.tool.name
+          field: error.type
+          present: false
+      - span: invoke_agent
+        field: trustabl.exit_reason
+        eq: final_answer
+
+evidence:
+  - gen_ai.tool.name
+  - error.type
+  - trustabl.exit_reason
+  - trustabl.run_id
+  - trustabl.step_index
+
+shadow: false

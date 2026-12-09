@@ -1,0 +1,55 @@
+# trustabl.service_tier_mismatch
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source: open-telemetry/semantic-conventions-genai PR #718 "Add gen_ai.request.service_tier and
+# gen_ai.response.service_tier" (github.com/open-telemetry/semantic-conventions-genai/pull/718,
+# merged). Read as raw text: the request attribute is the tier asked for, the response attribute
+# the tier that served the call, both the provider's own string; "The service tier affects
+# processing priority, latency, and price"; the response "can differ from gen_ai.request.service_tier
+# when auto is requested", and the PR says "the two often differ" (OpenAI auto resolves to the
+# project's tier; Anthropic accepts auto or standard_only and reports standard, priority or batch).
+# That is why a request of auto is skipped. Both attributes are Development stability.
+#
+# Reads standard names only: gen_ai.request.service_tier and gen_ai.response.service_tier. No
+# trustabl.* key is added. Not tied to an operation name: the attributes are defined only on
+# inference spans, so a span that carries both is an inference span.
+#
+# Fires when both are set, the request tier is not in skip_request_tiers (default auto) and the
+# response tier differs from the request tier.
+#
+# Limits:
+#   - Values are compared as the provider sent them, case sensitive. Provider vocabularies differ:
+#     Anthropic standard_only is answered with standard, so it fires. Add standard_only to the
+#     parameter, or accept the hit, if that is the intended pairing.
+#   - A response tier the provider did not return (attribute absent) is silent; so is a request with
+#     no tier.
+#   - The rule says the tier changed, not what it cost; it cannot say the served tier was worse.
+
+id: trustabl.service_tier_mismatch
+title: Inference call was served on a different service tier than requested
+severity: low
+fix_class: provider.review_service_tier
+
+params:
+  skip_request_tiers:
+    default: [auto]
+    description: Request tiers whose served tier may legitimately differ, so they are skipped.
+
+when:
+  span: inference
+  condition:
+    all:
+      - field: gen_ai.request.service_tier
+        present: true
+        absent_or_not_in: skip_request_tiers
+      - field: gen_ai.response.service_tier
+        differs_from: gen_ai.request.service_tier
+
+evidence:
+  - gen_ai.request.service_tier
+  - gen_ai.response.service_tier
+  - gen_ai.request.model
+  - gen_ai.provider.name
+
+shadow: false
