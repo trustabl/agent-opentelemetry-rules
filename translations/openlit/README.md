@@ -134,9 +134,9 @@ active and use no `trustabl.*` key.
 
 ## Status
 
-Hand-authored, not generated. The eight queries listed at the top (all but `tool_loop`), the five P1
+Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
 queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries and the two 2026-12-07 research-rule queries were run against a ClickHouse
-engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's exact `otel_traces` DDL and synthetic spans,
+engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
 
@@ -211,10 +211,22 @@ present" (see the SQL header). It therefore also fires on a handoff span that ha
 
 ## Testing
 
-All eight queries in the first table were run in chdb (embedded ClickHouse) against OpenLIT's `otel_traces`
-definition, with synthetic spans: one case that must fire and one that must stay silent per
-rule. `policy_drift` also has a run with two different bindings that must stay silent. Not run
-against a live OpenLIT.
+Every query here has a chdb (embedded ClickHouse) runner in [`tests/`](tests/). Each creates
+`otel.otel_traces` from one shared definition, [`tests/openlit_schema.sql`](tests/openlit_schema.sql),
+and loads synthetic spans: fire, silent and edge cases per query. The definition is OpenLIT's own,
+`assets/clickhouse-init.sh` at `openlit/openlit` commit
+`463a1c1b3cd72a94fab4155efe0f28d90d87fe95`, with the `Events.*` and `Links.*` columns (only the TTL
+clause is left out). Policy-binding events go in `Events.Name` / `Events.Attributes`, as OpenLIT
+stores them. `run_core_queries.py` covers `query.sql` and the seven `query-*.sql` files; the other
+runners are named in the sections below.
+
+```bash
+pip install -r translations/openlit/tests/requirements.txt   # pins chdb
+python3 translations/openlit/tests/run_all.py                # every runner; exit 1 on any failure
+```
+
+CI runs `run_all.py` on pull requests (job `openlit-query-tests` in
+`.github/workflows/check-names.yml`).
 
 ## Stop Everywhere queries
 
