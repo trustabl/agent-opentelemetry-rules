@@ -1,0 +1,51 @@
+# trustabl.nested_root_invocation
+#
+# Research rule (rules research sheet, row of 2026-12-07, track OTel). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Source: open-telemetry/semantic-conventions-genai PR #689, commit
+# 366c18d5 "Add gen_ai.agent.invocation.root", read as raw text (model/gen-ai/registry.yaml and
+# docs/gen-ai/gen-ai-agent-spans.md at that commit). The attribute is a boolean: "true when the
+# invocation does not run within another invocation in the same process"; instrumentations
+# "SHOULD NOT set the attribute to false" and leave it unset when nested or when they cannot tell.
+#
+# Standard OpenTelemetry names only (gen_ai.*, service.instance.id). No trustabl.* key.
+#
+# Fires on an invoke_agent span with gen_ai.agent.invocation.root = true that has an invoke_agent
+# ancestor in the same trace and the same service.instance.id. The instrumentation claimed
+# "outermost" but the trace shows it is nested, so its nesting tracking is wrong and anything
+# that filters on root = true (for example top-level run counts) is inflated.
+#
+# Cross-process parents are excluded. The ancestor walk goes up through parents only while every
+# span has the candidate's service.instance.id, and stops at a span entered from a remote caller
+# (span kind server or consumer). A parent in another process cannot be "in the same process".
+# An absent root, or root = false, is never reported: the spec says instrumentations do not set
+# false, and absent means "unknown or nested".
+#
+# Limits:
+#   - Only invoke_agent ancestors are checked. The spec's "invocation" also covers
+#     invoke_workflow and framework entrypoint spans; nesting under those is not seen.
+#   - Needs service.instance.id on the resource of both spans. If either is missing, the spans
+#     cannot be shown to share a process and the rule stays silent.
+#   - The ancestor must be present in the trace store. A dropped intermediate span breaks the walk.
+
+id: trustabl.nested_root_invocation
+title: An invoke_agent span claims to be the root invocation but runs inside another one
+severity: low
+fix_class: instrumentation.fix_invocation_root
+
+when:
+  span: invoke_agent
+  condition:
+    all:
+      - field: gen_ai.agent.invocation.root
+        eq: true
+      - has_ancestor:
+          span: invoke_agent
+          same_resource_attribute: service.instance.id
+          stop_at_remote: true
+
+evidence:
+  - gen_ai.agent.invocation.root
+  - gen_ai.agent.name
+  - service.instance.id
+
+shadow: false

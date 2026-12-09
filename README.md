@@ -305,6 +305,55 @@ chdb (embedded ClickHouse) with OpenLIT's `otel_traces` table definition and syn
 silent cases for each (`translations/openlit/tests/run_feature_d_queries.py`). Not run against a
 live OpenLIT or a real SDK trace.
 
+## Research rules, 2026-12-04
+
+Three rules from the rules research sheet (OTel track, rows dated 2026-12-04). Each reads standard
+OpenTelemetry names and existing labels only: no `trustabl.*` key was added for `error.type` or the
+`gen_ai.*` names, the labels spec is unchanged, and the standard names are listed in
+`attribute-profile.yaml` (`research_rules_standard_names`). All three are active: everything they
+read is emitted (standard attributes, `trustabl.exit_reason`, `trustabl.tool.side_effect`).
+
+| Rule | Severity | Fix class | Shadow | Source |
+|------|----------|-----------|--------|--------|
+| [`tool_error_result_answered`](rules/tool_error_result_answered.yaml) | medium | `agent.handle_tool_errors` | no | semantic-conventions-genai PR #759 |
+| [`read_named_tool_with_side_effect`](rules/read_named_tool_with_side_effect.yaml) | medium | `tool.rename_or_reclassify` | no | GHSA-32mv-32p6-9rqh (Mission MCP) |
+| [`service_tier_mismatch`](rules/service_tier_mismatch.yaml) | low | `provider.review_service_tier` | no | semantic-conventions-genai PR #718 |
+
+Each rule file states its source and its limits. New IR condition: `no_later_span`; `starts_with` now
+also takes a list parameter (see `rule-ir-schema.yaml`). `service_tier_mismatch` needed no new
+condition (`differs_from` already existed). The research sheet cites CVE-2026-142158 for the second
+rule, which neither the advisory page nor NVD (blocked) confirmed, so the GHSA is cited.
+
+OpenLIT queries are in [`translations/openlit/`](translations/openlit/) and were run in chdb with
+OpenLIT's `otel_traces` table definition and synthetic spans, fire, silent and edge cases for each
+(`translations/openlit/tests/run_research_rules_queries.py`). Not run against a live OpenLIT or a
+real SDK trace.
+
+## Research rules, 2026-12-07
+
+Two rules from the rules research sheet (rows dated 2026-12-07, track OTel). Both are active, since
+OpenLIT and standard instrumentations emit the data. Neither uses a `trustabl.*` key and the labels
+spec is not changed: the names they read are listed in `attribute-profile.yaml` under
+`otel_standard_and_openlit_names` (the `guard.*` names marked OpenLIT-specific).
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `guard_evaluation_error` | medium | OpenLIT docs PR #2084 (commit 340f2391) and `guard/_pipeline.py` at that commit | no |
+| `nested_root_invocation` | low | semantic-conventions-genai PR #689 (commit 366c18d5) | no |
+
+- `guard_evaluation_error`: a span has an OpenLIT `guard.evaluation` event with
+  `guard.classification = guard_error` (a deny guard raised and was turned into a fail-closed deny).
+  Reports `guard.name`, `guard.action`, `guard.phase`. It cannot see fail-open redact/warn guard
+  errors (recorded as allow with no classification); the static rule from batch 11 covers that side.
+- `nested_root_invocation`: an `invoke_agent` span with `gen_ai.agent.invocation.root = true` has an
+  `invoke_agent` ancestor in the same trace with the same `service.instance.id`. Remote parents are
+  excluded; an absent root is not an error.
+
+Two conditions were added to `rule-ir-schema.yaml`: `has_event` and `has_ancestor`. OpenLIT queries
+and a chdb runner (`translations/openlit/tests/run_research_rules_2026_12_07_queries.py`, with
+fire, silent and edge cases, including a remote-parent case that must stay silent) are in
+`translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation
