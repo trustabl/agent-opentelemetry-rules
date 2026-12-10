@@ -354,6 +354,29 @@ and a chdb runner (`translations/openlit/tests/run_research_rules_2026_12_07_que
 fire, silent and edge cases, including a remote-parent case that must stay silent) are in
 `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
 
+## OTEL-A: write after the budget said stop
+
+One rule from arXiv:2612.09477 (RudderBench). It is **active**: every label it reads is defined in the
+labels spec and written by the labels SDK today.
+
+| Rule | Severity | Fix class | Shadow |
+|---|---|---|---|
+| [`write_after_budget_stop`](rules/write_after_budget_stop.yaml) | high | `budget.enforce_stop_on_writes` | no |
+
+Fires when an `execute_tool` span with `trustabl.tool.side_effect` of `write` or `irreversible`
+starts after a span of the same trace carrying `trustabl.budget.response` of `stop`, or
+`trustabl.budget.remaining_pct` at or below 0 on a span whose response is not `pause_hitl`.
+`pause_hitl` is not covered: no emitted label records a human approval (`trustabl.confirmation.hitl`
+says a human was required, not that one approved), and a write after an approved pause is the
+intended flow. It differs from `stop_residual_activity` (any
+activity after an operator stop confirmed by every PEP) and from `budget_closest_cap_low_completion`
+(near the cap, not past it). Names read: `trustabl.budget.response`, `trustabl.budget.remaining_pct`,
+`trustabl.tool.side_effect`, plus `gen_ai.tool.name` and `gen_ai.agent.id`; none is new. The one IR
+addition is the sequence ordering key `later_start_than_first` in `rule-ir-schema.yaml`. Limits are
+in the rule header. The OpenLIT query was run in chdb with fire, silent and edge cases
+(`translations/openlit/tests/run_budget_stop_queries.py`). Not run against a live OpenLIT or a real
+SDK trace.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

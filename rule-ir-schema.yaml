@@ -494,3 +494,29 @@ authored:
   # Research rules, 2026-12-07 (OpenLIT and standard OpenTelemetry names, no trustabl.* keys)
   - trustabl.guard_evaluation_error        # rules/guard_evaluation_error.yaml
   - trustabl.nested_root_invocation        # rules/nested_root_invocation.yaml
+  # OTEL-A (RudderBench, arXiv:2612.09477)
+  - trustabl.write_after_budget_stop       # rules/write_after_budget_stop.yaml
+
+# ============================================================
+# OTEL-A addition (rules/write_after_budget_stop.yaml)
+# ============================================================
+# Additive: nothing above changes. sequence itself is used by several rules and is described in
+# their headers; only the ordering key below is new.
+otel_a_additions:
+  when.condition.sequence step later_start_than_first:
+    type: boolean
+    description: >
+      Used in a later step of a sequence. True when the span of this step started strictly after
+      the earliest span matching the first step, within the same window. Like
+      later_step_index_than_first but orders by span start time, for when the first step's span
+      carries no trustabl.step_index (the budget span does not). A span that starts at the same
+      instant as the first is not later.
+    example:
+      sequence:
+        - span: any
+          field: trustabl.budget.response
+          in: [stop, pause_hitl]
+        - span: execute_tool
+          field: trustabl.tool.side_effect
+          in: [write, irreversible]
+          later_start_than_first: true

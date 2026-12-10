@@ -135,7 +135,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries and the two 2026-12-07 research-rule queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries and the OTEL-A query (`write_after_budget_stop`) were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -197,6 +197,19 @@ Reading rules shared by all seven:
 present" (see the SQL header). It therefore also fires on a handoff span that has only, say, a
 `custom` binding. The queries accept span names `execute_tool` / `execute_tool <tool>` and
 `invoke_agent` / `invoke_agent <agent>`, or `gen_ai.operation.name` set to the same.
+
+## OTEL-A query (write after budget stop)
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `write_after_budget_stop` | [`write_after_budget_stop.sql`](write_after_budget_stop.sql) | no |
+
+One row per trace and agent: the earliest stop signal (`trustabl.budget.response` of `stop`, or
+`trustabl.budget.remaining_pct` at or below 0 on a span whose response is not `pause_hitl`; `pause_hitl`
+is not covered until an approval label is emitted) and the count of `write` or
+`irreversible` `execute_tool` spans that start strictly after it. The run is the trace, ordered by
+span start time, because the budget span carries no `trustabl.step_index`. Non-numeric
+`remaining_pct` text is NULL, not 0. Tests: `python3 translations/openlit/tests/run_budget_stop_queries.py`.
 
 ## Event conditions and names
 
