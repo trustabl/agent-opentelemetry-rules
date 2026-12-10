@@ -14,8 +14,10 @@ Detection queries for eight of the twelve rules, one SQL file each:
 | `policy_drift` | [`query-policy_drift.sql`](query-policy_drift.sql) |
 
 No query yet: `contract_drift`, `irreversible_unguarded`, `constraint_hit`,
-`denied_then_answered`. They read contract or constraint data the labels SDK does not write
-(see [`../../docs/rule-business-value.md`](../../docs/rule-business-value.md)).
+`denied_then_answered`. `contract_drift` reads resource attributes the deployment sets. The
+other three read `trustabl.constraint.decision` or `trustabl.constraint.kind`, which the labels
+SDK writes from profile 1.2.0; their queries are still to be written (see
+[`../../docs/rule-business-value.md`](../../docs/rule-business-value.md)).
 
 The rest of this page describes the `tool_loop` query
 ([`../../rules/tool_loop.yaml`](../../rules/tool_loop.yaml)) and its mapping table. That table
