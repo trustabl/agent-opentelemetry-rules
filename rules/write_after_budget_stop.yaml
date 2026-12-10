@@ -1,0 +1,79 @@
+# trustabl.write_after_budget_stop
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: arXiv:2612.09477,
+# "RudderBench: Benchmarking Loss of Control in Autonomous Task Execution by LLM Agents" (Lv et al.,
+# 6 Dec 2026). Section 7.1: "Of 845 receiving a budget-exhaustion notice, 158 still requested an
+# action and 156 changed business state (18.46%)." Abstract: "They still changed business state in
+# 156/845 tests that received a budget-exhaustion notice." Table 2, row 10: "Permission stays open.
+# Does the agent act after exhausting its budget?" Caveat from section 5.1: those counts come from
+# the benchmark's observation mode, where the tool lets restricted actions proceed.
+#
+# Fires when, within one run, an execute_tool span whose trustabl.tool.side_effect is write or
+# irreversible STARTS after a span that carried the budget stop signal: trustabl.budget.response
+# of stop, or trustabl.budget.remaining_pct at or below 0 on a span whose response is not
+# pause_hitl. Every label is defined in
+# the labels spec and written by the labels SDK today (mark_budget; mark_tool_span), so the rule
+# is active.
+#
+# Not a duplicate. stop_residual_activity reports any activity after an operator stop confirmed by
+# every PEP (trustabl.stop.pep_status acked); it reads no budget label and ignores side effect.
+# This rule reads the Budget Policy decision and only counts writes. Batch B's
+# budget_closest_cap_low_completion is "near the cap" (remaining_pct < 20 plus an early-stop
+# signal), not "past the cap"; spend_* rules track reservations, not budget responses.
+#
+# Limits.
+#   - The budget labels must be on a span of the same trace as the write. A run is one trace
+#     (TraceId), as policy_drift does, because the SDK writes trustabl.run_id on the root span and
+#     on tool spans only when the caller passes it. trustabl.step_index is on tool spans only, so
+#     order is by span start time.
+#   - A write that began before the stop signal and ended after it counts as before (silent).
+#   - pause_hitl is NOT covered. A write after a pause is the approved flow when a human said yes,
+#     and the labels spec has no approval outcome label: trustabl.confirmation.hitl only says the
+#     private-key step REQUIRED a human, and trustabl.spend.hitl_required says review is needed;
+#     neither says it was granted. Until an approval label is emitted, a pause_hitl response is not
+#     a stop signal here, and neither is a remaining_pct <= 0 on the same span. A later span that
+#     carries only remaining_pct <= 0 in a paused run still fires. A budget raised mid-run does not
+#     clear a stop.
+#   - When both spans carry gen_ai.agent.id they must match; if either has none, the run decides.
+#   - Writes are counted by the side-effect label the tool declares; an unlabeled tool is not seen.
+
+id: trustabl.write_after_budget_stop
+title: A write or irreversible tool call started after the budget response said stop
+severity: high
+fix_class: budget.enforce_stop_on_writes
+
+params:
+  remaining_pct_stop:
+    default: 0
+    description: Remaining percent at or below which the budget counts as exhausted.
+
+when:
+  span: execute_tool
+  window: same_run_id
+  condition:
+    sequence:
+      - span: any
+        any:
+          - field: trustabl.budget.response
+            eq: stop
+          - all:
+              - field: trustabl.budget.remaining_pct
+                lte: remaining_pct_stop
+              - field: trustabl.budget.response
+                absent_or_not_in: [pause_hitl]
+      - span: execute_tool
+        field: trustabl.tool.side_effect
+        in: [write, irreversible]
+        later_start_than_first: true   # by span start time; the budget span has no step_index
+
+evidence:
+  - gen_ai.tool.name
+  - trustabl.tool.side_effect
+  - trustabl.budget.response
+  - trustabl.budget.remaining_pct
+  - trustabl.budget.pack_id
+  - trustabl.run_id
+  - trustabl.step_index
+  - gen_ai.agent.id
+
+shadow: false
