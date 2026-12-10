@@ -1,0 +1,39 @@
+# trustabl.spend_reservation_misuse
+#
+# Rule for Spending Controls. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.7 'Residual-drain or ownership-token reuse'.
+#
+# Reads collection labels only. Two ways a reservation is misused:
+#   multiple_agents       the ownership token (trustabl.spend.reservation_id) is on spans of more
+#                         than one gen_ai.agent.id. A token has one owner.
+#   spend_after_residual  a span carries the reservation_id after the span that returned the
+#                         residual (trustabl.spend.residual_returned): the reservation was swept
+#                         and then used again.
+# Not detected: a second use of one reservation by the SAME agent with no residual sweep in
+# between. No collection label marks a settlement, so a second use cannot be told from continued
+# use of one reservation.
+
+id: trustabl.spend_reservation_misuse
+title: A spend reservation was used by a second agent or after its residual was swept
+severity: critical
+fix_class: spend.freeze_funding
+
+when:
+  span: any
+  window: per_reservation_id
+  condition:
+    any:
+      - count_distinct: gen_ai.agent.id
+        per: trustabl.spend.reservation_id
+        gt: 1
+      - field: trustabl.spend.reservation_id
+        present: true
+        after_span_with: trustabl.spend.residual_returned
+
+evidence:
+  - trustabl.spend.reservation_id
+  - trustabl.spend.function_tag
+  - trustabl.spend.residual_returned
+  - gen_ai.agent.id
+
+shadow: false

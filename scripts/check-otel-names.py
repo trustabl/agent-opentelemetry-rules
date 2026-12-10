@@ -84,6 +84,38 @@ ENUM_FOR = {
     "trustabl.exit_reason": "exit_reason",
     "trustabl.policy.binding.type": "binding_type",
     "trustabl.policy.binding.source": "binding_source",
+    "trustabl.identity.binding_kind": "identity_binding_kind",
+    "trustabl.identity.debt_code": "identity_debt_code",
+    "trustabl.admit.verdict": "admit_verdict",
+    "trustabl.session.band": "session_band",
+    "trustabl.dspm.residual_verdict": "dspm_residual_verdict",
+    "trustabl.probe.pattern": "probe_pattern",
+    "trustabl.payload.type": "payload_type",
+    "trustabl.bind.cert_status": "bind_cert_status",
+    "trustabl.bind.budget_band": "bind_budget_band",
+    "trustabl.edge.type": "edge_type",
+    "trustabl.intent.rule_source": "rule_source",
+    "trustabl.company_policy.enforcement": "company_policy_enforcement",
+    "trustabl.company_policy.stage": "company_policy_stage",
+    "trustabl.budget.meter": "budget_meter",
+    "trustabl.budget.response": "budget_response",
+    "trustabl.catalog.grant_type": "catalog_grant_type",
+    "trustabl.catalog.launch_result": "catalog_launch_result",
+    "trustabl.obligation.status": "obligation_status",
+    "trustabl.obligation.trigger": "obligation_trigger",
+    "trustabl.hook.status": "hook_status",
+    "trustabl.containment_level": "containment_level",
+    "trustabl.sandbox.proof_result": "proof_result",
+    "trustabl.sandbox.prover_result": "prover_result",
+    "trustabl.drift.pep": "drift_pep",
+    "trustabl.stop.scope": "stop_scope",
+    "trustabl.stop.pep_status": "stop_pep_status",
+    "trustabl.pep": "pep",
+    "trustabl.stop.pep_reason": "stop_pep_reason",
+    "trustabl.cot.verifier_result": "cot_verifier_result",
+    "trustabl.data.action": "data_action",
+    "trustabl.data.routing_target": "data_routing_target",
+    "trustabl.data.source": "data_source",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
@@ -93,6 +125,10 @@ for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitline
     m = re.match(r"\s*enum:\s*\[(.*)\]", line)
     if m and current in ENUM_FOR:
         got = {v.strip() for v in m.group(1).split(",")}
+        if ENUM_FOR[current] not in enums:
+            problems.append(f"attribute-profile.yaml:{n}: {current} enum has no "
+                            f"'{ENUM_FOR[current]}' entry in {keys_path.name}")
+            continue
         want = set(enums[ENUM_FOR[current]])
         if got != want:
             problems.append(f"attribute-profile.yaml:{n}: {current} enum {sorted(got)} != "

@@ -41,3 +41,20 @@ jobs:
 
       - name: Check names against spec/keys.json
         run: LABELS_REPO="$GITHUB_WORKSPACE/.labels" python3 scripts/check-otel-names.py
+
+  # Runs every chdb runner in translations/openlit/tests/ against OpenLIT's full otel_traces
+  # table (openlit_schema.sql). chdb is pinned in requirements.txt.
+  openlit-query-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install chdb (pinned)
+        run: pip install -r translations/openlit/tests/requirements.txt
+
+      - name: Run OpenLIT query tests
+        run: python3 translations/openlit/tests/run_all.py

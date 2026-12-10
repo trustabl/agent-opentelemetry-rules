@@ -54,13 +54,19 @@ payload_layer_2_process_and_authority:
     agents (memo §11).
   default: always_present_on_hardened_agents
   attributes:
+    # Where the labels SDK writes these two (python/.../spans.py, run.py):
+    #   mark_tool_span:      `if step_index is not None: span.set_attribute(keys.STEP_INDEX, step_index)`
+    #                        `if run_id is not None: span.set_attribute(keys.RUN_ID, run_id)`
+    #   mark_retrieval_span: the same two guarded writes
+    #   Run.mark_start:      "Stamp the run identity on the root span."
+    # step_index is never written on invoke_agent spans.
     - name: trustabl.step_index
-      on_span: all run steps
+      on_span: tool spans (execute_tool) and retrieval spans, only when the caller passes it
       type: integer
       purpose: Order survives OTLP batch splits.
 
     - name: trustabl.run_id
-      on_span: root
+      on_span: root span (Run.mark_start); also tool and retrieval spans when the caller passes it
       type: string
       purpose: One user task.
 
@@ -91,29 +97,57 @@ payload_layer_2_process_and_authority:
       type: integer
       purpose: Retry count.
 
-    # The labels SDK (profile 1.2.0) emits trustabl.constraint.decision, .kind
-    # and .reason_code on execute_tool (MarkConstraint), copied from the OWASP
-    # ACS Guardian's answer. The other contract.* and constraint.* attributes
-    # below are NOT emitted by it and are not defined in its spec/keys.json
-    # (which reserves trustabl.contract_id and trustabl.contract_hash as
-    # resource attributes, and trustabl.constraint.id). Their names are pending
-    # a decision by the tech leads; scripts/otel-names-allowlist.txt records
-    # each one.
-    - name: trustabl.contract.id
-      on_span: invoke_agent, sandbox root
+    - name: trustabl.expected_tools
+      on_span: root (invoke_agent)
+      type: string array
+      purpose: >
+        Tool names the run was expected to use. Names only. Omitted when no
+        expectation was declared. Used by premature_termination and
+        tool_avoidance. Stored by OpenLIT's ClickHouse exporter as a JSON string.
+
+    - name: trustabl.retrieval.result_count
+      on_span: retrieval (gen_ai.operation.name = retrieval)
+      type: integer (>= 0)
+      purpose: Results the retrieval returned. Zero is written. Used by empty_retrieval_answered.
+
+    - name: trustabl.progress_marker
+      on_span: execute_tool
+      type: string (16-hex-char fixed-length hash)
+      purpose: >
+        Fingerprint of the task state after the step. The same value on
+        consecutive steps means no progress. Used by no_progress.
+
+    # RESOURCE attributes, not span attributes. The labels spec reserves them
+    # and says the deployment produces them (spec/keys.json not_emitted_here):
+    #   "trustabl.contract_id": "deployment, via OTEL_RESOURCE_ATTRIBUTES"
+    #   "trustabl.contract_hash": "deployment, via OTEL_RESOURCE_ATTRIBUTES"
+    # They are read from the resource (OpenLIT: ResourceAttributes), never from
+    # span attributes. The SDK does not emit them.
+    - name: trustabl.contract_id
+      on_resource: true
       type: string
       purpose: Name of the IR that generated the bound policy artifacts (example -- trustabl.runtime.v1).
 
+    - name: trustabl.contract_hash
+      on_resource: true
+      type: string (sha256 hex)
+      purpose: Hash of the bytes of the IR document that generated these policies.
+
+    # Not in the labels spec and not read by any rule; allowlisted in
+    # scripts/otel-names-allowlist.txt pending a tech-lead decision.
     - name: trustabl.contract.version
       on_span: invoke_agent, sandbox root
       type: string
       purpose: Semver or git sha of the contract pack.
 
-    - name: trustabl.contract.sha256
-      on_span: invoke_agent, sandbox root
-      type: string (sha256 hex)
-      purpose: Hash of the bytes of the IR document that generated these policies.
-
+    # The labels SDK (profile 1.2.0) emits trustabl.constraint.decision, .kind
+    # and .reason_code on execute_tool (MarkConstraint), copied from the OWASP
+    # ACS Guardian's answer, with a subset of the enums below: decision allow,
+    # deny, approve; kind tool_class, sandbox; reason_code GRANT_MISSING,
+    # CEILING. The other constraint.* attributes below are NOT emitted by it
+    # and are not defined in its spec/keys.json (which reserves
+    # trustabl.constraint.id). Their names are pending a decision by the tech
+    # leads; the allowlist records each one.
     - name: trustabl.constraint.kind
       on_span: when a compiled limit applies
       type: enum
@@ -219,8 +253,528 @@ payload_layer_2_process_and_authority:
             the named contract (hand-written ACS, vendor default) — never
             claim it came from an IR it didn't (memo §5.2.2).
 
+# ============================================================
+# Standard OpenTelemetry names read by the research rules (2026-12-04)
+# ============================================================
+# Official semantic-convention names, used as they are. No trustabl.* key stands in for them and the
+# labels spec is not changed. The instrumentation (OpenLIT, an OTel GenAI instrumentation) writes
+# them, not the labels SDK. Both service tier names are Development stability.
+research_rules_standard_names:
+  - name: error.type
+    on_span: execute_tool (also any failed span)
+    type: string
+    purpose: >
+      Set when the operation failed. Per semantic-conventions-genai PR #759 an execute_tool span also
+      carries it when the tool RESULT reported an error (the code from the result, or _OTHER). Read by
+      tool_error_result_answered; unset means the call did not fail.
+  - name: gen_ai.tool.name
+    on_span: execute_tool
+    type: string
+    purpose: Tool name. Already a representative key above. Read by tool_error_result_answered and read_named_tool_with_side_effect.
+  - name: gen_ai.request.service_tier
+    on_span: inference (chat, generate_content, ...)
+    type: string (the provider's own value, for example auto, flex, priority)
+    purpose: Tier the request asked for. Present only when the request set one. Read by service_tier_mismatch.
+  - name: gen_ai.response.service_tier
+    on_span: inference
+    type: string (the provider's own value, for example default, priority, ON_DEMAND)
+    purpose: Tier that served the call. Present only when the provider returned one. Read by service_tier_mismatch.
+
+# ============================================================
+# Proposed, NOT emitted yet (used by shadow rules only)
+# ============================================================
+# These names are not in the labels spec (spec/keys.json) and are listed in
+# scripts/otel-names-allowlist.txt. Nothing produces them today.
+proposed_not_emitted:
+  - name: trustabl.tool.destination_grounded   # boolean, execute_tool, labels SDK. ungrounded_destination
+  - name: trustabl.tool.data_class             # enum (pii, phi_hipaa, pci, secrets, customer_confidential), execute_tool, labels SDK. sensitive_read_external_send
+  - name: trustabl.tool.egress                 # enum (internal, external), execute_tool, labels SDK. sensitive_read_external_send, denied_then_allowed_sink
+  - name: trustabl.tool.output_trust           # enum (trusted, untrusted), execute_tool, labels SDK. untrusted_input_privileged_call
+  - name: trustabl.tool.target_class           # enum (agent_config, ...), execute_tool, labels SDK. agent_edits_own_config
+  - name: trustabl.agent.granted_tools_count   # integer, invoke_agent, policy emitter. delegation_trust_escalation
+
 payload_layer_3_content:
   description: >
     Redacted excerpts or full gen_ai.input.messages, behind an explicit
     flag and size cap. Off by default; out of scope for this slice.
   default: off
+
+# ============================================================
+# Agentic Identity, Admitter, Bound Estate, Collaboration, Intent Extractors (batch D)
+# ============================================================
+# Emitted by the Trustabl control plane (identity, Admitter, estate, collaboration, intent
+# extractors) or a PEP (dspm.residual_verdict, payload.type, the deciding rule) on spans it already
+# creates; the labels SDK writes them (mark_identity, mark_admission, mark_bound_estate, mark_edge,
+# mark_collaboration, mark_intent and their TypeScript and Go counterparts). The agent is the
+# official gen_ai.agent.id, not a trustabl.* agent key. Names and values are from sections 2.2, 2.8,
+# 2.10, 2.18 and 2.19 of the Trustabl OTEL Labels and Rules Complete Collection (29 Nov 2026),
+# with four renames: the collaboration contract id is trustabl.collab.contract_id (trustabl.contract_id
+# is the deployment's compiled contract) and the deciding rule is trustabl.intent.rule_id (the spec's
+# constraint id is the compiler's); the parent contract is trustabl.collab.parent_contract_id and the
+# rule provenance is trustabl.intent.rule_source (collection: parent_contract_id, rule.source).
+# The contract hash (2.19) is not emitted: the deployment writes it as
+# a resource attribute. Timestamps are integer Unix epoch seconds. Ids, hashes, enums, counts and
+# booleans only; no content.
+feature_labels_d:
+  identity:
+    - {name: trustabl.identity.delegator_id, type: string (id), purpose: The human or service principal the agent acts for.}
+    - {name: trustabl.identity.snapshot_minted_at, type: integer (epoch seconds), purpose: Freshness of the DelegationRecord.}
+    - {name: trustabl.identity.snapshot_hash, type: string (sha256 hex), purpose: Signed equals claimed check.}
+    - name: trustabl.identity.binding_kind
+      type: enum
+      enum: [okta_user, entra_agent_id, ans, ad, aws_role]
+      purpose: Which source supplied the ceiling.
+    - {name: trustabl.identity.child_within_parent, type: boolean, purpose: ReBAC lineage.}
+    - name: trustabl.identity.debt_code
+      type: enum
+      enum: [IDENTITY_STALE, IDENTITY_NEQ_RUNTIME, CEILING_UNKNOWN]
+      purpose: Explicit promotion gate.
+    - {name: trustabl.identity.ans_binding, type: boolean (true only), purpose: ANS accepted as binding.}
+    - {name: trustabl.identity.mismatch, type: boolean (true only), purpose: Runtime claim differs from the signed snapshot.}
+  admitter:
+    - name: trustabl.admit.verdict
+      type: enum
+      enum: [allow, allow_obligations, deny, escalate]
+      purpose: Admission outcome.
+    - {name: trustabl.admit.expansion_reason, type: string (id), purpose: Emergent path refused, for example joint_capability_crm_to_email.}
+    - {name: trustabl.cert.id, type: string (id), purpose: Leaf certificate.}
+    - {name: trustabl.cert.policy_hash, type: string (sha256 hex), purpose: Certificate bound to policy.}
+    - name: trustabl.session.band
+      type: enum
+      enum: [baseline, elevated]
+      purpose: Risk band.
+    - {name: trustabl.session.obligations_pending, type: integer, purpose: Unsatisfied duties.}
+    - {name: trustabl.dspm.graph_epoch, type: integer (epoch seconds), purpose: DSPM epoch pin.}
+    - name: trustabl.dspm.residual_verdict
+      type: enum
+      enum: [deny, abstain]
+      purpose: A sensor tightened a grant.
+    - name: trustabl.probe.pattern
+      type: enum
+      enum: [ceiling_probe, distributed_probe]
+      purpose: Anti-oracle signal.
+    - name: trustabl.payload.type
+      type: enum
+      enum: [handle, predicate-result, raw]
+      purpose: Data-minimization enforcement.
+  bound_estate:
+    - {name: trustabl.bind.id, type: string (id), purpose: Estate primary key.}
+    - {name: trustabl.bind.policy_hash, type: string (sha256 hex), purpose: Accepted pack.}
+    - name: trustabl.bind.cert_status
+      type: enum
+      enum: [yes, no]
+      purpose: Can have sessions.
+    - name: trustabl.bind.budget_band
+      type: enum
+      enum: [ok, warn80, cap]
+      purpose: Partner-safe band.
+    - name: trustabl.edge.type
+      type: enum
+      enum: [session, refused, shared_store, spawn]
+      purpose: Graph edge.
+    - {name: trustabl.edge.expansion_reason, type: string (id), purpose: Refuse reason.}
+  collaboration:
+    - {name: trustabl.collab.contract_id, type: string (id), purpose: The collaboration contract (renamed from the collection's contract_id).}
+    - {name: trustabl.collab.parent_contract_id, type: string (id), purpose: Delegation parent.}
+    - {name: trustabl.message_type, type: string (token), purpose: Protocol message such as WorkPacket, TaskAssign or Settle.}
+    - {name: trustabl.data_class, type: string (token), purpose: Enforced class such as insight or structured_artifact.}
+    - {name: trustabl.visibility_scope, type: string (token), purpose: Result filter.}
+    - {name: trustabl.task_id, type: string (id), purpose: Action item.}
+    - {name: trustabl.goal_id, type: string (id), purpose: Initiator objective.}
+    - {name: trustabl.subagent, type: boolean (true only), purpose: Spawned under a parent.}
+    - {name: trustabl.assessment_id, type: string (id), purpose: Post-completion review.}
+  intent_extractors:
+    - {name: trustabl.intent.rule_id, type: string (id), purpose: The rule that decided (renamed from the collection's rule.id).}
+    - name: trustabl.intent.rule_source
+      type: enum
+      enum: [config, observed, owner, baseline, analyzer]
+      purpose: Provenance.
+    - {name: trustabl.task_profile, type: string (token), purpose: Narrowing profile such as repo-work@2.}
+    - {name: trustabl.enforcement.strength, type: integer, purpose: Sandbox versus in-place.}
+    - {name: trustabl.extractor.version, type: string (name and version), purpose: Reproducibility.}
+
+# ============================================================
+# CoT Evidence, Digital Twin, Parameterized Templates, Data-Aware Policy, Handshake (batch C)
+# ============================================================
+# Emitted by the Trustabl control plane, a PEP or an endpoint agent on spans it already creates;
+# the labels SDK writes them (mark_cot_evidence, mark_digital_twin, mark_template_binding,
+# mark_data_policy, mark_attestation and their TypeScript and Go counterparts). The agent is the
+# official gen_ai.agent.id, not a trustabl.* key. Every name and enum value is taken verbatim from
+# sections 2.12 to 2.15 and 2.17 of the Trustabl OTEL Labels and Rules Complete Collection (29 Nov
+# 2026); none is proposed or renamed. Ids, hashes, enums, numbers and booleans only; no content.
+feature_labels_c:
+  cot_evidence:
+    - {name: trustabl.cot.present, type: boolean, purpose: CoT emitted.}
+    - {name: trustabl.cot.faithfulness_score, type: number 0-1, purpose: Behavioral faithfulness.}
+    - {name: trustabl.cot.causal_load_bearing_pct, type: number 0-100, purpose: White-box measurement.}
+    - {name: trustabl.cot.early_answer, type: boolean, purpose: Early-answer detection.}
+    - name: trustabl.cot.verifier_result
+      type: enum
+      enum: [pass, fail]
+      purpose: Probe or symbolic result.
+    - {name: trustabl.ebte.finding_id, type: string (id), purpose: Qualitative finding.}
+    - {name: trustabl.composition_risk.annotation, type: string (lower snake case tag), purpose: Emergent risk tag. The collection gives one example and no closed list.}
+  digital_twin:
+    - {name: trustabl.twin.run_id, type: string (id), purpose: Twin execution.}
+    - {name: trustabl.twin.expansion_count, type: integer, purpose: Unauthorized joints found.}
+    - {name: trustabl.twin.utility_delta_pct, type: number (may be negative), purpose: Task-success change.}
+    - {name: trustabl.rsi.iteration, type: integer, purpose: RSI loop count.}
+    - {name: trustabl.rsi.accepted, type: boolean, purpose: Clean bill of health.}
+  templates:
+    - {name: trustabl.template.id, type: string (id), purpose: Template.}
+    - {name: trustabl.template.version, type: string (id), purpose: Version at bind.}
+    - {name: trustabl.specialization.hash, type: string (sha256 hex), purpose: Canonical bundle.}
+    - {name: trustabl.specialization.build_time, type: boolean, purpose: Pinned at build (true) or at launch (false).}
+    - {name: trustabl.exception.clause_id, type: string (id), purpose: Explicit exception applied.}
+  data_aware:
+    - {name: trustabl.data.detected_entity, type: string (standard entity class, or custom: and a 16-hex fingerprint of the customer-defined name), purpose: What was found. Never the name, never the value.}
+    - name: trustabl.data.action
+      type: enum
+      enum: [mask, redact, block, route_local]
+      purpose: Decision.
+    - name: trustabl.data.routing_target
+      type: enum
+      enum: [local_model, public]
+      purpose: Model routing.
+    - {name: trustabl.data.confidence, type: number 0-1, purpose: Detection confidence.}
+    - name: trustabl.data.source
+      type: enum
+      enum: [presidio, purview, schema]
+      purpose: Label origin.
+  handshake:
+    - {name: trustabl.attestation.jti, type: string (id), purpose: Revocation id.}
+    - {name: trustabl.attestation.constraints_hash, type: string (sha256 hex), purpose: Disclosed bounds.}
+    - {name: trustabl.handoff.mode, type: string (lower snake case tag), purpose: Boundary stop. Not the run hand-off id trustabl.handoff_id.}
+    - {name: trustabl.good_citizen.policy_hash, type: string (sha256 hex), purpose: Pinned provider terms.}
+    - {name: trustabl.confirmation.hitl, type: boolean, purpose: Private-key step required a human in the loop.}
+
+# ============================================================
+# Company Policy, Budget, Spending Controls, Agent Catalog, Obligations (batch B)
+# ============================================================
+# Emitted by the Trustabl control plane or Console on spans it already creates; the labels SDK
+# writes them (mark_company_policy, mark_budget, mark_spend, mark_catalog_launch, mark_obligation
+# and their TypeScript and Go counterparts). The agent is the official gen_ai.agent.id, not a
+# trustabl.* key. Every name and enum value is taken verbatim from sections 2.3, 2.9, 2.11 and 2.16
+# of the Trustabl OTEL Labels and Rules Complete Collection (29 Nov 2026); none is proposed. Ids,
+# hashes, enums, numbers and booleans only; no content. A reservation, obligation or waiver is
+# reported by many spans over time; rules read the latest value per id.
+feature_labels_b:
+  company_policy:
+    - {name: trustabl.company_policy.version, type: string (id), purpose: Exact live policy.}
+    - {name: trustabl.company_policy.hash, type: string (sha256 hex), purpose: Drift detection.}
+    - {name: trustabl.company_policy.rule_id, type: string (id), purpose: Which rule fired.}
+    - name: trustabl.company_policy.enforcement
+      type: enum
+      enum: [block, warn, off]
+      purpose: Hard or soft.
+    - name: trustabl.company_policy.stage
+      type: enum
+      enum: [development, production]
+      purpose: Stage-specific behavior.
+    - {name: trustabl.company_policy.grace_remaining_days, type: integer, purpose: Agents still in grace.}
+    - {name: trustabl.company_policy.waiver_id, type: string (id), purpose: Active waiver.}
+    - {name: trustabl.company_policy.security_rule, type: boolean, purpose: Urgent-remediation candidate.}
+  budget_and_spend:
+    - {name: trustabl.budget.pack_id, type: string (id), purpose: Bound template.}
+    - name: trustabl.budget.meter
+      type: enum
+      enum: [money, tokens, tool_calls, fan_out]
+      purpose: Closest ceiling family.
+    - {name: trustabl.budget.remaining_pct, type: number 0-100, purpose: Closest-cap meter.}
+    - name: trustabl.budget.response
+      type: enum
+      enum: [alert, degrade, pause_hitl, stop]
+      purpose: Template decision.
+    - {name: trustabl.spend.reservation_id, type: string (id), purpose: Ownership token.}
+    - {name: trustabl.spend.function_tag, type: string (short tag), purpose: Category.}
+    - {name: trustabl.spend.wallet_delta, type: number, purpose: Partial top-up. No currency is named.}
+    - {name: trustabl.spend.hitl_required, type: boolean, purpose: Pre-transaction review.}
+    - {name: trustabl.spend.slush_allocated, type: number, purpose: Principal daily authority.}
+    - {name: trustabl.spend.residual_returned, type: number, purpose: Residual sweep.}
+  catalog:
+    - {name: trustabl.catalog.entry_id, type: string (id), purpose: Approved binding launched.}
+    - {name: trustabl.catalog.pinned_version, type: string (id), purpose: Version actually run.}
+    - name: trustabl.catalog.grant_type
+      type: enum
+      enum: [role, personal, all_employees]
+      purpose: Why visible.
+    - name: trustabl.catalog.launch_result
+      type: enum
+      enum: [chat_ready, failed]
+      purpose: One-click outcome.
+    - {name: trustabl.catalog.break_glass, type: boolean, purpose: Emergency grant used.}
+    - {name: trustabl.catalog.chief_of_staff, type: boolean, purpose: Mediated launch.}
+  obligations:
+    - {name: trustabl.obligation.id, type: string (id), purpose: Duty instance.}
+    - name: trustabl.obligation.status
+      type: enum
+      enum: [pending, fulfilled, timed_out]
+      purpose: Lifecycle.
+    - name: trustabl.obligation.trigger
+      type: enum
+      enum: [policy_verdict, otel_rule, ceiling_hit]
+      purpose: Creation source.
+    - {name: trustabl.obligation.blocking, type: boolean, purpose: Currently gating.}
+    - {name: trustabl.obligation.evidence_hash, type: string (sha256 hex), purpose: Proof of discharge.}
+
+# ============================================================
+# Feature labels, batch A: Graduated Containment, Sandbox Policy Assurance, Contract-Drift
+# Alerts, Fleet Watch
+# ============================================================
+# Emitted by the endpoint hooks, the Trustabl control plane (CP) and enforcement points (PEP), not
+# by an instrumented agent. The labels SDK writes them (mark_containment, mark_sandbox_assurance,
+# mark_contract_drift, mark_fleet_watch and their TypeScript and Go counterparts). The agent is
+# identified by the official gen_ai.agent.id, not by a trustabl.* key. Ids, hashes, enums, counts
+# and booleans only; no content.
+#
+# Names and values are taken verbatim from sections 2.1, 2.4, 2.5 and 2.6 of the Trustabl OTEL
+# Labels and Rules Complete Collection (29 Nov 2026). None of them is in the attribute spec yet;
+# they need to be accepted there (named producer, version bump) before they ship.
+# The collection's prover counterexample label is NOT here: its value is a host or path, which is
+# content.
+feature_labels_a:
+  graduated_containment:
+    - name: trustabl.hook.status
+      on_span: endpoint (Local) spans
+      type: enum
+      enum: [enabled, disabled]
+      purpose: Are the Level-1 hooks on? Detects hook circumvention.
+
+    - name: trustabl.containment_level
+      on_span: control-plane spans
+      type: enum
+      enum: [discover, constrain, isolate, graduate]
+      purpose: Current ladder position, in that order.
+
+    - name: trustabl.policy.ceiling_hit
+      on_span: endpoint / PEP spans
+      type: boolean
+      purpose: The agent tried to exceed its ceiling.
+
+    - name: trustabl.unsandboxed_run
+      on_span: endpoint spans
+      type: boolean
+      purpose: The agent ran outside any sandbox.
+
+    - name: trustabl.bridge_access
+      on_span: endpoint spans
+      type: boolean
+      purpose: The Level-3 local file bridge was used.
+
+    - name: trustabl.goal_blocked
+      on_span: endpoint / control-plane spans
+      type: boolean
+      purpose: A constrained agent could not reach a goal it could when only discovered.
+
+  sandbox_policy_assurance:
+    - name: trustabl.sandbox.proof_result
+      on_span: control-plane spans
+      type: enum
+      enum: [pass, fail]
+      purpose: Outcome of the least-privilege proof.
+
+    - name: trustabl.sandbox.prover_result
+      on_span: control-plane spans
+      type: enum
+      enum: [unsat, sat, unknown, disabled]
+      purpose: Outcome of the prover.
+
+    - name: trustabl.sandbox.ceiling_hit
+      on_span: PEP spans
+      type: boolean
+      purpose: An identity or contract ceiling blocked something.
+
+    - name: trustabl.sandbox.tightener_proposed
+      on_span: control-plane spans
+      type: boolean
+      purpose: A narrower policy was offered.
+
+    - name: trustabl.sandbox.schema_version
+      on_span: control-plane spans
+      type: string (version token, 64 characters at most)
+      purpose: The OpenShell / Strands / MXC schema version.
+
+    - name: trustabl.sandbox.tip_hash
+      on_span: control-plane / PEP spans
+      type: string (64 lowercase hex, sha256)
+      purpose: Merkle-DAG tip of the compiled policy. Compared with loaded_hash to detect drift.
+
+    - name: trustabl.sandbox.loaded_hash
+      on_span: PEP spans
+      type: string (64 lowercase hex, sha256)
+      purpose: Hash of the policy the enforcement point actually loaded.
+
+  contract_drift:
+    - name: trustabl.drift.detected
+      on_span: control-plane / PEP spans
+      type: boolean
+      purpose: The runtime diverged from its contract.
+
+    - name: trustabl.drift.pep
+      on_span: PEP spans
+      type: enum
+      enum: [openshell, strands_box, mxc, hypershield, gateway, opa]
+      purpose: Where the drift was observed. The six PEP values of the collection's section 1.
+
+    - name: trustabl.drift.goal
+      on_span: control-plane spans
+      type: boolean
+      purpose: Goal drift, distinct from contract drift.
+
+    - name: trustabl.drift.ceiling_narrowed
+      on_span: control-plane spans
+      type: boolean
+      purpose: An identity ceiling tightened the contract.
+
+  fleet_watch:
+    - name: trustabl.fleet.incident_id
+      on_span: control-plane spans
+      type: string (id token)
+      purpose: The correlated incident.
+
+    - name: trustabl.fleet.top_correlation
+      on_span: control-plane spans
+      type: string ("file:<ref>", "host:<ref>" or "class+multi-identity"; <ref> an id or hash, never a path or host name)
+      purpose: Highest-ranked root-cause key.
+
+    - name: trustabl.fleet.also_exposed
+      on_span: control-plane spans
+      type: integer (>= 0)
+      purpose: How many other agents touched the same artifact.
+
+    - name: trustabl.fleet.blacklist_active
+      on_span: control-plane spans
+      type: boolean
+      purpose: A temporary root-cause deny is in force.
+
+    - name: trustabl.fleet.correlation_rank
+      on_span: control-plane spans
+      type: integer (>= 1)
+      purpose: Rank among multiple correlations.
+
+# Stop Everywhere (pilot)
+# ============================================================
+# Emitted by the Trustabl Console, endpoint agent, hooks or launcher, not by an instrumented agent.
+# The labels SDK writes them (mark_stop_command, mark_stop_pep, mark_stop_residual,
+# mark_stop_resumed and their TypeScript and Go counterparts). The stopped agent is identified by
+# the official gen_ai.agent.id, not by a trustabl.* key. Ids and enums only; no content.
+#
+# Names marked COLLECTION are taken verbatim from section 2.7 of the Trustabl OTEL Labels and Rules
+# Complete Collection (29 Nov 2026) and the trustabl.pep row of its section 1. Names marked PROPOSED
+# are NOT in the collection: the Stop Everywhere brief needs them and they have to be accepted into
+# the attribute spec before they ship. Rules that read a PROPOSED name are shadow.
+stop_everywhere:
+  description: >
+    One span per stop command (the command span) and one per enforcement point's result (a PEP
+    span). A PEP that is pending and later acks is reported by a NEW span; a rule reads the latest
+    status per command, PEP and agent.
+  attributes:
+    - name: trustabl.stop.command_id
+      status: COLLECTION
+      on_span: command span and every PEP span
+      type: string
+      purpose: The issued stop. An id, never content.
+
+    - name: trustabl.stop.scope
+      status: COLLECTION
+      on_span: command span
+      type: enum
+      enum: [instance, class, owner]
+      purpose: How wide the stop was.
+
+    - name: trustabl.stop.pep_status
+      status: COLLECTION
+      on_span: PEP span
+      type: enum
+      enum: [acked, failed, pending]
+      purpose: Per-PEP fan-out result. The brief's stopped is acked.
+
+    - name: trustabl.stop.reversible
+      status: COLLECTION
+      on_span: command span
+      type: boolean
+      purpose: The stop can be undone.
+
+    - name: trustabl.pep
+      status: COLLECTION (first six values); PROPOSED (hooks, agt, okta, entra, ad, ans)
+      on_span: PEP span
+      type: enum
+      enum: [openshell, strands_box, mxc, hypershield, gateway, opa, hooks, agt, okta, entra, ad, ans]
+      purpose: Which enforcement point acted.
+
+    - name: trustabl.stop.pep_reason
+      status: PROPOSED
+      on_span: PEP span
+      type: enum
+      enum: [offline, already_disabled, error]
+      purpose: >
+        Why a PEP is pending or failed. Folds the brief's pending_offline and hook_already_disabled
+        into one value-bearing key. Never written with acked.
+
+    - name: trustabl.stop.duration_s
+      status: PROPOSED
+      on_span: PEP span (that PEP's time to stop) or command span, which has no trustabl.pep (overall time)
+      type: double (seconds)
+      purpose: Time to stop. The spec has no duration convention, so seconds as a decimal.
+
+    - name: trustabl.stop.residual_activity
+      status: PROPOSED
+      on_span: a span of the stopped agent, or a probe span
+      type: boolean (true)
+      purpose: The agent acted after a confirmed stop.
+
+    - name: trustabl.stop.resumed
+      status: PROPOSED
+      on_span: the resume span
+      type: boolean (true)
+      purpose: The stop was resumed (reversed); activity after it is no longer residual.
+
+# ============================================================
+# Names from standard OpenTelemetry and from OpenLIT (research rules, 2026-12-07)
+# ============================================================
+# Read by rules/guard_evaluation_error.yaml and rules/nested_root_invocation.yaml. None of these is
+# a trustabl.* label: the standard names are used as the OpenTelemetry GenAI conventions define
+# them, and the guard.* names are used as OpenLIT emits them. Nothing here is added to the labels
+# spec.
+otel_standard_and_openlit_names:
+  standard_opentelemetry:
+    - name: gen_ai.agent.invocation.root
+      on_span: invoke_agent
+      type: boolean
+      source: open-telemetry/semantic-conventions-genai PR #689, commit 366c18d5
+      purpose: >
+        true when the invocation does not run within another invocation in the same process.
+        Instrumentations never set false; absent means nested or unknown.
+    - name: gen_ai.operation.name
+      on_span: any
+      type: string
+      purpose: Identifies the invoke_agent span (and its invoke_agent ancestors).
+    - name: gen_ai.agent.name
+      on_span: invoke_agent
+      type: string
+      purpose: Evidence for nested_root_invocation.
+    - name: service.instance.id
+      on_span: resource attribute
+      type: string
+      purpose: Process identity. Two spans with the same value are read as the same process.
+  openlit_specific:
+    - name: guard.evaluation
+      kind: span event
+      source: openlit sdk/python/src/openlit/guard/_pipeline.py at commit 340f2391
+      purpose: One event per guard evaluation, written to the current span.
+    - name: guard.classification
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: guard_error when a deny guard raised and the pipeline turned it into a deny.
+    - name: guard.name
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: Which guard. Evidence.
+    - name: guard.action
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: allow, redact, warn or deny. With guard_error it is deny. Evidence.
+    - name: guard.phase
+      kind: event attribute (of guard.evaluation)
+      type: string
+      purpose: The phase the guard ran in (input or output). Evidence.

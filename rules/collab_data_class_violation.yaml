@@ -1,0 +1,32 @@
+# trustabl.collab_data_class_violation
+#
+# Rule for Collaboration Contracts. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.13 'Data-class violation'.
+#
+# SHADOW. The collection's trigger is "message_type=WorkPacket AND data_class denied by contract".
+# No label carries which data classes the contract denies, so the second condition is an
+# external signal. The first condition and the class read collection labels. Set shadow to false
+# once a producer emits the contract's denied classes (or a denied flag) on the same span.
+
+id: trustabl.collab_data_class_violation
+title: A work packet carries a data class its collaboration contract denies
+severity: high
+fix_class: collab.reject_packet
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.message_type
+        eq: WorkPacket
+      - field: trustabl.data_class
+        present: true
+      - external_signal: data_class_denied_by_contract
+
+evidence:
+  - trustabl.collab.contract_id
+  - trustabl.message_type
+  - trustabl.data_class
+  - gen_ai.agent.id
+
+shadow: true

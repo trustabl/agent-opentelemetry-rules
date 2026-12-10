@@ -1,0 +1,34 @@
+# trustabl.composition_dspm_residual_deny
+#
+# Rule for Compositional Risk / Admitter. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.6 'DSPM residual deny'.
+#
+# Reads collection labels only. A DSPM sensor tightened a grant (trustabl.dspm.residual_verdict =
+# deny) on a path the Admitter had allowed. "On an allowed path" is read as: the same trace also
+# has a span whose trustabl.admit.verdict is allow or allow_obligations. This correlation is an
+# assumption; the collection does not say how the two spans are tied. Not an alert: the collection
+# action is to raise the edge evidence score (a healthy intersection), so severity is low.
+
+id: trustabl.composition_dspm_residual_deny
+title: A DSPM sensor denied on a path the Admitter had allowed
+severity: low
+fix_class: composition.raise_edge_evidence
+
+when:
+  span: any
+  window: per_trace_id
+  condition:
+    all:
+      - field: trustabl.dspm.residual_verdict
+        eq: deny
+      - span_in_same_trace:
+          field: trustabl.admit.verdict
+          in: [allow, allow_obligations]
+
+evidence:
+  - trustabl.dspm.residual_verdict
+  - trustabl.dspm.graph_epoch
+  - trustabl.admit.verdict
+  - gen_ai.agent.id
+
+shadow: false

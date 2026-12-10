@@ -1,0 +1,39 @@
+# trustabl.intent_observed_only_allow
+#
+# Rule for Intent Extractors. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: the Trustabl OTEL Labels and
+# Rules Complete Collection (29 Nov 2026), section 3.14 'Allow whose only source is observed'.
+#
+# SHADOW. The collection's trigger is "rule.source=observed AND decision=allow AND no higher
+# source". No section-2 label carries the decision; trustabl.decision appears only in the sample
+# alert (section 4.2) with no listed producer (same as batch B's company_policy rule). The other
+# conditions read collection labels: trustabl.intent.rule_source, and "no higher source" is read as: no
+# span of the same trace and trustabl.intent.rule_id carries source config, owner, baseline or
+# analyzer. That reading is an assumption. Set shadow to false once a decision label is defined
+# and emitted on the same span.
+
+id: trustabl.intent_observed_only_allow
+title: An allow rests only on an observed rule, with no higher source
+severity: medium
+fix_class: intent.convert_to_ask
+
+when:
+  span: any
+  window: per_trace_id_and_intent_rule_id
+  condition:
+    all:
+      - field: trustabl.intent.rule_source
+        eq: observed
+      - field: trustabl.decision
+        eq: allow
+      - no_span_with:
+          field: trustabl.intent.rule_source
+          in: [config, owner, baseline, analyzer]
+
+evidence:
+  - trustabl.intent.rule_id
+  - trustabl.intent.rule_source
+  - trustabl.task_profile
+  - trustabl.extractor.version
+  - gen_ai.agent.id
+
+shadow: true
