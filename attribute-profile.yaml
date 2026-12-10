@@ -91,11 +91,14 @@ payload_layer_2_process_and_authority:
       type: integer
       purpose: Retry count.
 
-    # The contract.* and constraint.* attributes below are NOT emitted by the
-    # labels SDK and are not defined in its spec/keys.json (which reserves
-    # trustabl.contract_id and trustabl.contract_hash as resource attributes,
-    # and trustabl.constraint.id). Names are pending a decision by the tech
-    # leads; scripts/otel-names-allowlist.txt records each one.
+    # The labels SDK (profile 1.2.0) emits trustabl.constraint.decision, .kind
+    # and .reason_code on execute_tool (MarkConstraint), copied from the OWASP
+    # ACS Guardian's answer. The other contract.* and constraint.* attributes
+    # below are NOT emitted by it and are not defined in its spec/keys.json
+    # (which reserves trustabl.contract_id and trustabl.contract_hash as
+    # resource attributes, and trustabl.constraint.id). Their names are pending
+    # a decision by the tech leads; scripts/otel-names-allowlist.txt records
+    # each one.
     - name: trustabl.contract.id
       on_span: invoke_agent, sandbox root
       type: string
