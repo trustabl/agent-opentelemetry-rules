@@ -1,0 +1,81 @@
+# trustabl.server_tool_call_ungoverned
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: open-telemetry/
+# semantic-conventions-genai PR #769, "Record undocumented parts, tool definitions, and server tool
+# calls as `_OTHER`", merged 9 Dec 2026 as commit 7f2c428282ee41f986bfa392fce25d3706f078c7 (read as
+# the commit patch). From the patch: "Built-in tools use `server_tool_call` and
+# `server_tool_call_response` part types with polymorphic content to separate them from client-side
+# function tool calls." and the changelog: "Record message parts, tool definitions, and server tool
+# calls that semantic conventions don't document with `type` set to `_OTHER` and the provider's type
+# in `type_original`." In the OpenAI Responses example the part is
+# {"type": "server_tool_call", "name": "code_interpreter", "server_tool_call": {"type": "_OTHER",
+# "type_original": "code_interpreter_call", ...}}.
+#
+# A server tool call is run by the model provider, not by the caller's code, so no execute_tool
+# span, no trustabl.tool.side_effect label and no local hook or approval ever sees it. Fires on a
+# span whose gen_ai.output.messages holds a part of type server_tool_call, in a trace that binds a
+# tool policy (a trustabl.policy.binding event of type tool_grants) or a HITL gate
+# (trustabl.confirmation.hitl true): the run declared that tool use is governed, and this call was not.
+#
+# Names. gen_ai.output.messages is a standard OpenTelemetry name (Opt-In, Development), read as it
+# is; the part types are the convention's. trustabl.policy.binding (event) and its type attribute and
+# trustabl.confirmation.hitl are in the labels spec and written by the labels SDK today. No new key;
+# the labels spec is not touched.
+#
+# Not a duplicate. Research Randy SCOPE-069 (enforcement covers only the tool/MCP channel while native
+# action paths bypass it) is the design-time angle; no OTel rule reads message parts.
+# policy_absent reports a run with no binding; this rule reports a bound run that a provider-side
+# tool went around.
+#
+# Limits.
+#   - gen_ai.output.messages is opt-in content. With content capture off the attribute is absent
+#     and the rule is blind. That is the main limit.
+#   - Only the part type server_tool_call is read, which is where the patch puts the nested _OTHER
+#     form. The sheet's second form (an outer _OTHER part with a type_original such as
+#     web_search_call) is not in the source: there the outer part stays server_tool_call. A provider
+#     that emits a server call as an outer _OTHER part is not seen.
+#   - The messages are read as a JSON array of messages, each with a parts array. A truncated or
+#     non-JSON attribute is not seen.
+#   - A server tool that is accepted (a search the policy allows) fires until its original type is
+#     listed in allowed_server_tools. The type is the nested type_original, or the nested type when
+#     it is not _OTHER.
+#   - Whether a tool_grants binding covers the provider's tool is not known. The rule says a policy
+#     was bound, not that it forbade this tool.
+
+id: trustabl.server_tool_call_ungoverned
+title: The model provider ran a tool in a run that binds a tool policy or approval gate
+severity: medium
+fix_class: policy.cover_server_tools
+
+params:
+  allowed_server_tools:
+    default: []
+    description: Server tool types the policy accepts (the nested type_original, e.g. code_interpreter_call); never reported.
+
+when:
+  span: any
+  window: per_trace_id
+  condition:
+    all:
+      - message_part_type_in:
+          field: gen_ai.output.messages
+          types: [server_tool_call]
+          except_original_types: allowed_server_tools
+      - any:
+          - span_in_same_trace:
+              has_event:
+                name: trustabl.policy.binding
+                where:
+                  trustabl.policy.binding.type: tool_grants
+          - span_in_same_trace:
+              field: trustabl.confirmation.hitl
+              in: [true]
+
+# The message content is not evidence: the translation reports the part's type and original type.
+evidence:
+  - gen_ai.operation.name
+  - trustabl.policy.binding.type
+  - trustabl.confirmation.hitl
+  - gen_ai.agent.id
+
+shadow: false

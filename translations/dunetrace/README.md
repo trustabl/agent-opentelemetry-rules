@@ -27,7 +27,8 @@ not a Trustabl-authored detector Dunetrace would run standalone.
 |---|---|
 | `id` | `trustabl_rule_id` |
 | `when.condition.count_same: trustabl.tool.input_fp` | `fingerprint_field` |
-| `when.window` | `window` |
+| `when.window` | `window` (revised 2026-12-10 to `any_5_consecutive_tool_calls_in_run`, the whole run scanned latest window first, as Dunetrace v0.6.1 does) |
+| the step_index of the last call of the latest qualifying window | `report_step_index: last_call_of_latest_window` |
 | `when.condition.gte` | `threshold` |
 | `when.condition.side_effect_not` | `exclude_side_effect` |
 | `severity` | `severity` |

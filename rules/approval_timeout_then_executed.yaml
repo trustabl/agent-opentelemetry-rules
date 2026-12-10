@@ -1,0 +1,74 @@
+# trustabl.approval_timeout_then_executed
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. SHADOW: it reads a link that no
+# emitter writes today (see "Emitter" below). Source: Dunetrace v0.6.1, docs/approvals.md (commit
+# 5c20ac6d1dd9b81fe733ca70246468583421f4e2, 9 Dec 2026), read as raw text. The doc: "A timeout is
+# **fail-closed** — nobody decided, so the tool is blocked, not allowed."; "`ApprovalDenied` is raised
+# **before the tool runs**, so a denied action never executes."; "If recording the timeout fails
+# anyway (network down, API unreachable), or polling the approval does, the SDK still raises
+# `ApprovalDenied` with status `"timeout"`: an approval nobody could confirm is a denial." (v0.6.1
+# fixed a path where recording the timeout returned 403 and the agent raised that error out of the
+# gated call instead of ApprovalDenied.)
+#
+# This rule checks at runtime that the fail-closed promise held. It fires when an obligation
+# reports status timed_out and a LATER execute_tool span that carries the same trustabl.obligation.id
+# ran without error: the gated tool executed although nobody approved.
+#
+# Labels. trustabl.obligation.id, trustabl.obligation.status, trustabl.obligation.blocking are in
+# the labels spec (feature_labels_b) and are written by mark_obligation. error.type and
+# gen_ai.tool.name are standard names. No new key; the labels spec is not touched.
+#
+# Emitter. mark_obligation writes the three labels on the span it is given, and its docstring says a
+# new span is emitted when the status changes. Nothing writes trustabl.obligation.id on the
+# execute_tool span that the obligation gates: mark_tool_span has no obligation parameter, and the
+# labels spec says nothing about linking an obligation to a call. Without that id on the tool span
+# the join finds nothing, so the rule is shadow. The fix needs no new key: the gating code sets the
+# existing trustabl.obligation.id on the tool span (or calls mark_obligation on it).
+#
+# Not a duplicate. obligation_timed_out reports the timeout and not what ran after it;
+# obligation_blocking_open covers gates still pending; spend_hitl_not_performed is spend only.
+# Research Randy RTP-086 ("reviewer unavailable means hold") is the policy side.
+#
+# Limits.
+#   - Order is span start time; a tool span that started before the timed_out span is silent.
+#   - Only a blocking obligation gates a call: obligations with blocking absent or false are not
+#     read. A timed_out status that a later span turns into fulfilled still counts, as Dunetrace
+#     says a recorded timeout cannot be flipped into a grant.
+#   - The tool span must not carry error.type; a call that failed did not execute its action.
+#   - A tool span with an obligation id and no earlier timed_out span (the approval is pending or
+#     was granted) is silent.
+
+id: trustabl.approval_timeout_then_executed
+title: A tool ran after the approval that gated it timed out
+severity: high
+fix_class: obligation.fail_closed_on_timeout
+
+when:
+  span: any
+  window: per_trace_id
+  condition:
+    sequence:
+      - span: any
+        field: trustabl.obligation.status
+        eq: timed_out
+        all:
+          - field: trustabl.obligation.blocking
+            eq: true
+      - span: execute_tool
+        field: trustabl.obligation.id
+        present: true
+        same_value_as_first: trustabl.obligation.id
+        later_start_than_first: true
+        all:
+          - field: error.type
+            present: false
+
+evidence:
+  - trustabl.obligation.id
+  - trustabl.obligation.status
+  - trustabl.obligation.blocking
+  - gen_ai.tool.name
+  - trustabl.run_id
+  - gen_ai.agent.id
+
+shadow: true

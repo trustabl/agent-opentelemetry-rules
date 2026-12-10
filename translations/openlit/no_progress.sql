@@ -1,6 +1,9 @@
 -- trustabl.no_progress -> OpenLIT / ClickHouse
 --
--- Fires when 3 consecutive tool steps in a run carry the same progress marker.
+-- Fires when any 3 consecutive tool steps in a run carry the same progress marker. The whole run is
+-- scanned (revised 2026-12-10, Dunetrace v0.6.1): a stall the agent later got out of still fires.
+-- One row per run. step_index is the step_index of the last call of the latest qualifying window
+-- (the third step of the latest 3-in-a-row), progress_marker the marker of that window.
 -- Consecutive means adjacent in trustabl.step_index order, so a step with a
 -- different marker between them resets it. Needs step_index and progress_marker
 -- on every execute_tool span; spans without a marker are ignored.
@@ -21,7 +24,8 @@ WITH steps AS (
     SpanAttributes['trustabl.run_id']          AS run_id,
     SpanAttributes['trustabl.progress_marker'] AS marker,
     SpanAttributes['gen_ai.tool.name']         AS tool_name,
-    toUInt64OrZero(SpanAttributes['trustabl.step_index']) AS step_index
+    toUInt64OrZero(SpanAttributes['trustabl.step_index']) AS step_index,
+    Timestamp
   FROM otel.otel_traces
   WHERE
     (SpanName = 'execute_tool' OR SpanAttributes['gen_ai.operation.name'] = 'execute_tool')
@@ -31,6 +35,7 @@ WITH steps AS (
 
 flagged AS (
   SELECT
+    TraceId,
     run_id,
     marker,
     tool_name,
@@ -39,18 +44,20 @@ flagged AS (
     lagInFrame(marker, 2) OVER w AS m2
   FROM steps
   WINDOW w AS (
-    PARTITION BY TraceId ORDER BY step_index
+    PARTITION BY TraceId ORDER BY step_index, Timestamp
     ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
   )
 )
 
 SELECT
-  run_id,
-  marker AS progress_marker,
-  step_index AS third_step_index,
-  tool_name,
+  argMax(f.run_id, f.step_index)    AS run_id,
+  argMax(f.marker, f.step_index)    AS progress_marker,
+  max(f.step_index)                 AS step_index,
+  argMax(f.tool_name, f.step_index) AS tool_name,
+  count()                           AS windows,
   'trustabl.no_progress' AS rule_id,
   'high'                 AS severity
-FROM flagged
-WHERE marker = m1 AND marker = m2
-ORDER BY run_id, step_index;
+FROM flagged AS f
+WHERE f.marker = f.m1 AND f.marker = f.m2
+GROUP BY f.TraceId
+ORDER BY run_id;

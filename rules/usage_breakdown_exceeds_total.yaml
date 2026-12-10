@@ -1,0 +1,55 @@
+# trustabl.usage_breakdown_exceeds_total
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: openlit/openlit PR #1754,
+# "fix(anthropic): include cache tokens in gen_ai.usage.input_tokens", commit
+# 411d40b984d5c6a38387c76baef6eb46fe7ad0f0 (8 Dec 2026), read as the commit patch. Its test text:
+# "Anthropic reports `usage.input_tokens` exclusive of cached tokens. The OTel GenAI semantic
+# conventions require `gen_ai.usage.input_tokens` to be `input_tokens + cache_read_input_tokens +
+# cache_creation_input_tokens`". The convention itself (semantic-conventions-genai,
+# model/gen-ai/registry.yaml, read on main): gen_ai.usage.input_tokens "SHOULD include cached
+# tokens"; gen_ai.usage.cache_read.input_tokens and gen_ai.usage.cache_write.input_tokens: "The
+# value SHOULD be included in `gen_ai.usage.input_tokens`." The detailed attributes "are subsets of
+# total and aggregate counts."
+#
+# Fires on a span where gen_ai.usage.cache_read.input_tokens plus gen_ai.usage.cache_write.input_tokens
+# is greater than gen_ai.usage.input_tokens: a subset cannot be larger than its total, so the
+# instrumentation reported input tokens without the cached part and any token or cost figure built
+# on input_tokens undercounts.
+#
+# Names. All three are standard OpenTelemetry names (Development stability), read as they are. No
+# trustabl.* key is added; the labels spec is not touched.
+#
+# Not a duplicate. instrumentation_degraded reads a missing step_index; no OTel rule reads usage
+# tokens. Matters once budget or spend rules read token counts.
+#
+# Limits.
+#   - All of gen_ai.usage.input_tokens and at least one of the two cache counts must be present
+#     and numeric; a span with only one side is not judged.
+#   - The rule only finds the spans where the subset is larger than the total. An instrumentation
+#     that also under-reports but stays above the cache sum is not seen.
+#   - The cache_write name is the registry's; an instrumentation that writes cache_creation under
+#     its own name (the OpenLIT patch keeps cache_creation internally) is read as zero for it.
+
+id: trustabl.usage_breakdown_exceeds_total
+title: Cached input tokens are larger than the reported input tokens
+severity: low
+fix_class: instrumentation.fix_usage_tokens
+
+when:
+  span: any
+  condition:
+    all:
+      - field: gen_ai.usage.input_tokens
+        present: true
+      - sum_of_exceeds:
+          fields: [gen_ai.usage.cache_read.input_tokens, gen_ai.usage.cache_write.input_tokens]
+          than: gen_ai.usage.input_tokens
+
+evidence:
+  - gen_ai.usage.input_tokens
+  - gen_ai.usage.cache_read.input_tokens
+  - gen_ai.usage.cache_write.input_tokens
+  - gen_ai.operation.name
+  - gen_ai.agent.id
+
+shadow: false

@@ -774,3 +774,64 @@ otel_standard_and_openlit_names:
       kind: event attribute (of guard.evaluation)
       type: string
       purpose: The phase the guard ran in (input or output). Evidence.
+
+# ============================================================
+# Standard OpenTelemetry names read by the OTel batch B rules (research feed 2026-12-08 to
+# 2026-12-10). Used as the conventions define them. None is a trustabl.* label and nothing is added to
+# the labels spec; the instrumentation writes them, not the labels SDK. The rules also read labels
+# that are already in the labels spec (trustabl.exit_reason, trustabl.obligation.id / .status /
+# .blocking, trustabl.confirmation.hitl and the trustabl.policy.binding event), listed above.
+# ============================================================
+otel_batch_b_standard_names:
+  - name: gen_ai.response.finish_reasons
+    on_span: inference (chat, text_completion, generate_content)
+    type: string[] (development stability)
+    source: open-telemetry/semantic-conventions-genai PR #678, commit e2f2e2dc
+    purpose: >
+      Why each generation stopped. interrupted means the caller closed the stream, error that
+      generation failed, length and content_filter that it was cut short. Read by
+      cut_short_generation_answered.
+  - name: gen_ai.operation.name
+    on_span: any
+    type: string
+    purpose: Picks the inference spans (chat, text_completion, generate_content) and the execute_tool ancestor.
+  - name: gen_ai.usage.input_tokens
+    on_span: inference
+    type: int (development)
+    source: openlit/openlit PR #1754, commit 411d40b9; semantic-conventions-genai registry
+    purpose: Total input tokens; the convention says it SHOULD include cached tokens. Read by usage_breakdown_exceeds_total.
+  - name: gen_ai.usage.cache_read.input_tokens
+    on_span: inference
+    type: int (development)
+    purpose: Input tokens served from a provider cache; SHOULD be included in gen_ai.usage.input_tokens. Read by usage_breakdown_exceeds_total.
+  - name: gen_ai.usage.cache_write.input_tokens
+    on_span: inference
+    type: int (development)
+    purpose: Input tokens written to a provider cache; SHOULD be included in gen_ai.usage.input_tokens. Read by usage_breakdown_exceeds_total.
+  - name: gen_ai.output.messages
+    on_span: inference
+    type: JSON, opt-in content (development)
+    source: open-telemetry/semantic-conventions-genai PR #769, commit 7f2c4282
+    purpose: >
+      The model's output as messages with parts. A part of type server_tool_call is a tool the model
+      provider ran. Read by server_tool_call_ungoverned. Absent when content capture is off.
+  - name: url.full
+    on_span: HTTP client span
+    type: string
+    purpose: The request URL. The convention says userinfo must be redacted. Read by credential_in_span_identity; the value is never copied into evidence.
+  - name: server.address
+    on_span: client span
+    type: string
+    purpose: Host name or IP the client connected to. Read by credential_in_span_identity (userinfo) and tool_egress_internal_address (IP literal when network.peer.address is absent).
+  - name: network.peer.address
+    on_span: client span
+    type: string (IP address)
+    purpose: The address the client actually connected to, so a redirect or a rebinding host is visible. Read by tool_egress_internal_address.
+  - name: http.request.method
+    on_span: HTTP client span
+    type: string
+    purpose: Marks an HTTP client span (with url.full). Read by tool_egress_internal_address.
+  - name: span name and span kind
+    on_span: any
+    type: the span's own fields, read as the pseudo attributes span.name and span.kind
+    purpose: credential_in_span_identity reads the name; tool_egress_internal_address needs the kind to be client.

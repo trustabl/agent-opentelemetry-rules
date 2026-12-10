@@ -28,8 +28,8 @@ find repeats — LangSmith's filter grammar does not have a native
 a Datadog rollup query do, so this is a **starting filter to narrow down
 to candidate runs**, not a complete automated match for
 `rules/tool_loop.yaml`'s condition. A human (or the optional "Insights"
-clustering LangSmith offers) does the final "is this actually >= 3 in a
-5-call window" judgment.
+clustering LangSmith offers) does the final "is this actually >= 3 in any 5
+consecutive calls of the run" judgment.
 
 ## The mapping
 

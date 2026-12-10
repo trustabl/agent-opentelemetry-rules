@@ -8,6 +8,12 @@
 # (github.com/kerrshift/agentdiff, MIT): repeated or redundant steps that do not
 # move the task forward.
 #
+# Revision (2026-12-10): the window is every 3 consecutive tool calls of the run, not only its last 3
+# (Dunetrace v0.6.1, docs/detectors.md, commit 5c20ac6d: "The whole run is scanned, latest window
+# first ... The signal's `step_index` is the last call of the latest qualifying window"). What
+# counts is unchanged: 3 consecutive steps with the same marker. The rule reports the step_index of
+# the last call of the latest qualifying window.
+#
 # Needs: trustabl.progress_marker (tool span, new label), trustabl.step_index,
 # trustabl.run_id. The marker is a fingerprint of the task state after a step.
 # Three consecutive tool steps with the same marker means the agent is acting
@@ -21,7 +27,7 @@ fix_class: agent.cap_steps
 
 when:
   span: execute_tool
-  window: last_3_tool_calls_in_run
+  window: any_3_consecutive_tool_calls_in_run   # sliding over step_index order, whole run
   condition:
     count_same: trustabl.progress_marker
     gte: 3

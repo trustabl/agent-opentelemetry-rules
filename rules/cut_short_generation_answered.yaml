@@ -1,0 +1,73 @@
+# trustabl.cut_short_generation_answered
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: open-telemetry/
+# semantic-conventions-genai PR #678, "Clarify finish reasons for caller-closed streams", merged
+# 24 Nov 2026 as commit e2f2e2dc19ad97397cdd0dc008a3207fc567c42a (read as the commit patch).
+# The attribute it reads is gen_ai.response.finish_reasons: "Array of reasons the model stopped
+# generating tokens, corresponding to each generation received." Its note: "For interrupted
+# generations, instrumentations SHOULD report the provider-reported interruption reason when
+# available and `interrupted` otherwise ... `error` indicates that the generation ended abnormally,
+# whether reported by the provider or inferred by the instrumentation." The changelog entry
+# (breaking): "Report `interrupted` instead of `error` for streams closed by the caller without an
+# error before a finish reason arrives, and for fetched responses with `cancelled` status." The
+# same patch names `length` and `content_filter` as reasons an incomplete generation was "cut short".
+#
+# Fires on a run (trace) whose root invoke_agent span carries trustabl.exit_reason = final_answer
+# while the LAST inference span of that trace (chat, text_completion or generate_content, by span
+# start time) has a finish reason in cut_short_reasons: the answer was built on a generation that
+# was cut off or failed.
+#
+# Names. gen_ai.response.finish_reasons and gen_ai.operation.name are standard OpenTelemetry names,
+# read as they are; no trustabl.* key is added and the labels spec is not touched.
+# trustabl.exit_reason is defined in the labels spec and written by the labels SDK today
+# (mark_run_end), so the rule is active.
+#
+# Not a duplicate. tool_error_result_answered has the same shape (final answer after a failure) but
+# reads tool spans and error.type. premature_termination reads expected tools. empty_retrieval_answered
+# and denied_then_answered read retrieval and policy outcomes. Research Randy RTP-109 (content-filter
+# fallback becomes the FINAL ANSWER) is the design-time rule for the same failure; no OTel rule reads
+# finish reasons.
+#
+# Limits.
+#   - gen_ai.response.finish_reasons is Development stability and Recommended, not Required: an
+#     instrumentation that does not write it is not seen.
+#   - Only the last inference span of the trace is judged. A cut-short call that a later call
+#     redid is silent. A run with several agents judges the trace's last inference span, whichever
+#     agent made it.
+#   - A position can be any of the reasons: one cut-short generation among several candidates
+#     counts. The reasons are the spec's spelling; a provider that writes its own (max_tokens)
+#     needs it added to cut_short_reasons.
+#   - interrupted means the caller closed the stream. A caller that stops reading on purpose, for
+#     example after a stop sequence it matched itself, also reads as interrupted.
+
+id: trustabl.cut_short_generation_answered
+title: Run gave a final answer after its last model call was cut short or failed
+severity: medium
+fix_class: agent.handle_truncated_generation
+
+params:
+  cut_short_reasons:
+    default: [length, interrupted, error, content_filter]
+    description: Finish reasons that mean the generation did not end by itself.
+
+when:
+  span: invoke_agent
+  window: per_trace_id
+  condition:
+    all:
+      - field: trustabl.exit_reason
+        eq: final_answer
+      - last_span_in_trace:
+          span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+          condition:
+            field: gen_ai.response.finish_reasons
+            contains_any: cut_short_reasons
+
+evidence:
+  - gen_ai.response.finish_reasons
+  - gen_ai.operation.name
+  - trustabl.exit_reason
+  - trustabl.run_id
+  - gen_ai.agent.id
+
+shadow: false
