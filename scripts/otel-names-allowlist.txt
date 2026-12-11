@@ -5,7 +5,6 @@
 trustabl.contract.version    # not in spec, no producer decided; pending tech leads
 trustabl.constraint.binding_id   # not in spec, no producer; pending tech leads
 trustabl.constraint.sha256       # not in spec, no producer; pending tech leads
-trustabl.constraint.data_class   # not in spec, no producer (DSPM); pending tech leads
 trustabl.runtime.v1          # example contract id value in profile prose, not an attribute
 trustabl.tool.name           # negative example in profile prose, not an attribute
 trustabl.decision            # collection section 4.2 sample alert only; no section 2 definition or producer; read by the shadow rules company_policy_security_rule_in_grace and intent_observed_only_allow

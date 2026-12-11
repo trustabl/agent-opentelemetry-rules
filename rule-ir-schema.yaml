@@ -520,3 +520,41 @@ otel_a_additions:
           field: trustabl.tool.side_effect
           in: [write, irreversible]
           later_start_than_first: true
+
+# ============================================================
+# Constraint additions (rules/denied_then_answered.yaml and the rules that read
+# trustabl.constraint.decision)
+# ============================================================
+# Additive: nothing above changes.
+constraint_additions:
+  when.condition unless_reason_code_in:
+    type: list of string
+    description: >
+      Used beside a condition on trustabl.constraint.decision (a sequence step or a count_where).
+      The span does not match when its trustabl.constraint.reason_code is one of the listed
+      values; a span with no reason code still matches. The rules that read a deny list
+      GUARDIAN_UNREACHABLE here: the host writes that deny itself when the Guardian gave no
+      answer, so it is an outage, not a policy decision.
+    example:
+      count_where:
+        field: trustabl.constraint.decision
+        eq: deny
+        unless_reason_code_in: [GUARDIAN_UNREACHABLE]
+
+  when.condition.sequence step no_intervening_allow_on_same_data_class:
+    type: boolean
+    description: >
+      Used in the step after a deny. True when no execute_tool span later than the deny (higher
+      trustabl.step_index when both carry one, otherwise a later start time; equal is not later)
+      has trustabl.constraint.decision = allow and shares a trustabl.constraint.data_class with
+      the deny. A deny with no data class is never resolved this way: no later call can be shown
+      to be about the same data. Used by denied_then_answered.
+    example:
+      sequence:
+        - span: execute_tool
+          field: trustabl.constraint.decision
+          eq: deny
+        - span: invoke_agent
+          field: trustabl.exit_reason
+          eq: final_answer
+          no_intervening_allow_on_same_data_class: true

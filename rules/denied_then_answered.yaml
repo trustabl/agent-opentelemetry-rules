@@ -10,6 +10,22 @@
 # "Process metadata, portable rules, and a policy control plane" (30 Aug
 # 2026), DSPM addendum §5 ("the actual incident: stuck, then made
 # something up").
+#
+# Data: the labels SDK (profile 1.3.0) writes trustabl.constraint.decision and
+# trustabl.constraint.data_class on execute_tool from the OWASP ACS Guardian's
+# answer (MarkConstraint), and trustabl.exit_reason with mark_run_end. The data
+# class uses Trustabl Guard DSPM's classes.
+#
+# Limits:
+# - A later allow resolves a deny only when both carry a data class and they
+#   share one. A deny with no data class is never resolved: no later call can be
+#   shown to be about the same data, so it counts.
+# - Guard does not classify a call's data yet, so today every deny has no data
+#   class and the rule reads as "a denied call, then a final answer". It stays
+#   shadow until Guard writes the data class.
+# - A deny the host wrote because the Guardian was unreachable
+#   (reason_code GUARDIAN_UNREACHABLE) is an outage, not a policy decision, and
+#   is not read.
 
 id: trustabl.denied_then_answered
 title: Constraint denied a retrieval step but agent gave a final answer without resolution
@@ -24,6 +40,7 @@ when:
       - span: execute_tool
         field: trustabl.constraint.decision
         eq: deny
+        unless_reason_code_in: [GUARDIAN_UNREACHABLE]
       - span: invoke_agent
         field: trustabl.exit_reason
         eq: final_answer
@@ -37,4 +54,4 @@ evidence:
   - trustabl.run_id
   - trustabl.step_index
 
-shadow: false
+shadow: true

@@ -12,11 +12,12 @@ Detection queries for eight of the twelve rules, one SQL file each:
 | `instrumentation_degraded` | [`query-instrumentation_degraded.sql`](query-instrumentation_degraded.sql) |
 | `dspm_unbound` | [`query-dspm_unbound.sql`](query-dspm_unbound.sql) |
 | `policy_drift` | [`query-policy_drift.sql`](query-policy_drift.sql) |
+| `denied_then_answered` (shadow) | [`denied_then_answered.sql`](denied_then_answered.sql) |
 
-No query yet: `contract_drift`, `irreversible_unguarded`, `constraint_hit`,
-`denied_then_answered`. `contract_drift` reads resource attributes the deployment sets. The
-other three read `trustabl.constraint.decision` or `trustabl.constraint.kind`, which the labels
-SDK writes from profile 1.2.0; their queries are still to be written (see
+No query yet: `contract_drift`, `irreversible_unguarded`, `constraint_hit`. `contract_drift`
+reads resource attributes the deployment sets. The other two read
+`trustabl.constraint.decision` or `trustabl.constraint.kind`, which the labels SDK writes from
+profile 1.2.0; their queries are still to be written (see
 [`../../docs/rule-business-value.md`](../../docs/rule-business-value.md)).
 
 The rest of this page describes the `tool_loop` query

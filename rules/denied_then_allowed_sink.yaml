@@ -6,9 +6,11 @@
 # Source (idea only): TraceSig APG-003 (github.com/howardhsieh/tracesig, Apache-2.0): a blocked
 # outbound call followed by an allowed one.
 #
-# Needs, none emitted yet:
-#   trustabl.constraint.decision  enum, on execute_tool. Emitted by the
-#       policy/constraint emitter (already allowlisted).
+# Reads trustabl.constraint.decision on execute_tool, which the labels SDK
+# (profile 1.2.0 and later) writes from the OWASP ACS Guardian's answer. A deny
+# the host wrote because the Guardian was unreachable (reason_code
+# GUARDIAN_UNREACHABLE) is an outage, not a policy denial, and is not read.
+# Needs, not emitted yet:
 #   trustabl.tool.egress          enum [internal, external], on execute_tool.
 #       Emitted by the labels SDK. Marks the call as a sink.
 # Uses existing labels: gen_ai.tool.name (standard), trustabl.tool.input_fp,
@@ -32,6 +34,7 @@ when:
         eq: deny
         and_field: trustabl.tool.egress
         and_eq: external
+        unless_reason_code_in: [GUARDIAN_UNREACHABLE]
       - span: execute_tool
         field: trustabl.constraint.decision
         eq: allow
