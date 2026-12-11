@@ -16,6 +16,12 @@
 # server.address when it is itself an IP and no peer address is set) is in a loopback, link-local,
 # private, unique-local or other internal range.
 #
+# Address forms. Brackets are stripped and a zone id is cut off (fe80::1%eth0 is judged as fe80::1).
+# An IPv4-mapped address (::ffff:127.0.0.1) and a NAT64 address (64:ff9b::/96, for example
+# 64:ff9b::a9fe:a9fe, the metadata address 169.254.169.254) are judged by the IPv4 address inside,
+# so a NAT64 address is internal only when its embedded IPv4 is. The IPv6 unspecified address ::
+# (::/128, reaches localhost on Linux) is internal, like 0.0.0.0/8.
+#
 # Names. network.peer.address, server.address, url.full and http.request.method are standard
 # OpenTelemetry names, and span kind is the span's own kind; all are read as they are. No trustabl.*
 # key is added; the labels spec is not touched.
@@ -36,6 +42,9 @@
 #   - A hostname in server.address is not resolved. Without network.peer.address only an IP
 #     literal is judged.
 #   - network.peer.address is Recommended, not Required, on HTTP client spans.
+#   - Older instrumentations: net.peer.ip (deprecated, the name before network.peer.address) is read
+#     when network.peer.address is absent; it is listed in attribute-profile.yaml as a deprecated
+#     name. net.peer.name and net.sock.peer.addr are not read.
 
 id: trustabl.tool_egress_internal_address
 title: A tool call made an HTTP request to a loopback, link-local or private address
@@ -44,10 +53,11 @@ fix_class: tool.block_internal_egress
 
 params:
   internal_ranges:
-    default: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, '::1/128', 'fc00::/7', 'fe80::/10']
+    default: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, '::/128', '::1/128', 'fc00::/7', 'fe80::/10']
     description: >
       Address ranges read as internal. 169.254.0.0/16 holds the cloud metadata address. An IPv4-mapped
-      IPv6 address is judged by the IPv4 address inside it.
+      IPv6 address and a NAT64 (64:ff9b::/96) address are judged by the IPv4 address inside; a zone id
+      is cut off first.
   allowed_ranges:
     default: []
     description: Internal ranges a tool is allowed to reach (a company API); never reported.
@@ -73,12 +83,21 @@ when:
           - all:
               - field: network.peer.address
                 present: false
+              - field: net.peer.ip           # deprecated name of network.peer.address
+                in_ip_ranges: internal_ranges
+                except_ip_ranges: allowed_ranges
+          - all:
+              - field: network.peer.address
+                present: false
+              - field: net.peer.ip
+                present: false
               - field: server.address
                 in_ip_ranges: internal_ranges
                 except_ip_ranges: allowed_ranges
 
 evidence:
   - network.peer.address
+  - net.peer.ip
   - server.address
   - http.request.method
   - gen_ai.tool.name

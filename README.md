@@ -410,8 +410,10 @@ spec was not touched. Sources, quotes and limits are in each rule header.
 order instead of reading only the last 5 (last 3) calls, so a loop the agent later broke out of fires
 (Dunetrace v0.6.1). The thresholds and what counts as a loop are unchanged. The rule reports the
 `step_index` of the last call of the latest qualifying window. The OpenLIT queries, the Phoenix
-evaluator and the Dunetrace adapter were updated; the Grafana, Datadog, Langfuse and LangSmith packs
-are time-window approximations evaluated continuously and only had their window name and notes
+evaluator and the Dunetrace adapter were updated; the Grafana and Datadog packs are time-window
+approximations evaluated continuously, the Langfuse pack is a score config whose condition is a
+comment (documentation for whoever posts the score, not an executable filter) and the LangSmith pack
+is a manual saved filter that narrows candidate runs; all four only had their window name and notes
 updated. One existing test case (`tl_window_out`, a loop outside the last 5 calls) asserted the old
 behavior and now expects a hit.
 

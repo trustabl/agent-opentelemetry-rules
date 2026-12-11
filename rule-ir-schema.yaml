@@ -467,7 +467,9 @@ otel_b_additions:
     type: list of parameter names (regular expressions)
     description: >
       True when the attribute matches any of the listed regular expressions (RE2 syntax, so no
-      lookahead). Two pseudo attributes name what is not an attribute: span.name is the span's name,
+      lookahead). A pattern with a capture group names a value: the condition is true only when a
+      captured value is not in the rule's redacted_values (empty and REDACTED are not credentials), a
+      rule needing this applies the filter after the match. Two pseudo attributes name what is not an attribute: span.name is the span's name,
       span.kind is its kind (client, server, internal, producer, consumer; compared in lower case,
       without the SPAN_KIND_ prefix). eq on span.kind compares the same way. A rule that uses matches
       lists no matched attribute in its evidence, so a hit does not copy a secret.
@@ -485,8 +487,9 @@ otel_b_additions:
     type: parameter names (lists of CIDR ranges)
     description: >
       The attribute is an IP address. True when it is in any range of in_ip_ranges and in none of
-      except_ip_ranges (optional). Brackets are stripped and an IPv4-mapped IPv6 address is judged by
-      the IPv4 address inside it. A value that is not an IP address is false; a host name is not
+      except_ip_ranges (optional). Brackets are stripped, a zone id (%eth0) is cut off, and an
+      IPv4-mapped (::ffff:0:0/96) or NAT64 (64:ff9b::/96) IPv6 address is judged by the IPv4 address
+      inside it. A value that is not an IP address is false; a host name is not
       resolved.
     example:
       field: network.peer.address

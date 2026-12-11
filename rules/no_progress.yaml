@@ -14,6 +14,18 @@
 # counts is unchanged: 3 consecutive steps with the same marker. The rule reports the step_index of
 # the last call of the latest qualifying window.
 #
+# OpenLIT lookback (read this before alerting on it). "The whole run" is the rule's window. The
+# OpenLIT query only reads spans from its lookback (query.sql, 10 minutes by default), so it scans
+# the part of the run that falls inside that lookback, not the whole run beyond it: a loop whose
+# calls are older than the lookback is not seen, and a window that straddles the cutoff loses its
+# older calls. Each evaluation re-reads the same window, so a loop that is still inside the lookback
+# fires again on every evaluation. A consumer should dedupe, by trace and step_index (the key of one
+# loop in one run: one row per trace, so that is the whole key).
+#
+# Output column (OpenLIT query): the step_index column was called third_step_index before this
+# revision and is now step_index, the last call of the latest qualifying window. The query returns
+# one row per trace (it used to be one row per window); `windows` counts the qualifying windows.
+#
 # Needs: trustabl.progress_marker (tool span, new label), trustabl.step_index,
 # trustabl.run_id. The marker is a fingerprint of the task state after a step.
 # Three consecutive tool steps with the same marker means the agent is acting

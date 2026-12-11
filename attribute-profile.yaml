@@ -827,6 +827,11 @@ otel_batch_b_standard_names:
     on_span: client span
     type: string (IP address)
     purpose: The address the client actually connected to, so a redirect or a rebinding host is visible. Read by tool_egress_internal_address.
+  - name: net.peer.ip
+    on_span: client span
+    type: string (IP address)
+    deprecated: true
+    purpose: Deprecated name of network.peer.address, written by older HTTP instrumentations. Read by tool_egress_internal_address only when network.peer.address is absent.
   - name: http.request.method
     on_span: HTTP client span
     type: string

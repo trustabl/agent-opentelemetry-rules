@@ -56,17 +56,27 @@ def evaluate_tool_loop(spans_df: pd.DataFrame) -> pd.DataFrame:
       - "attributes.trustabl.tool.input_fp"
       - "attributes.trustabl.tool.side_effect"
       - "attributes.gen_ai.tool.name"
+      - "context.trace_id"   (optional; groups spans that have no run_id)
+      - "start_time"         (optional; orders calls with the same step_index)
 
-    Returns a dataframe of one row per (run_id, input_fp) group that fired
-    the rule: run_id, input_fp, count (calls with that fingerprint in the
-    latest qualifying window), step_index (the step_index of the last call of
-    that window), tool_name, rule_id and label.
+    Calls are ordered by numeric step_index, then by start_time, as the OpenLIT
+    query orders by step_index, then Timestamp. A span with no run_id is not
+    dropped: it is grouped with the other spans of its trace (the group key is
+    then the trace id), as a run is a trace. Spans with neither run_id nor
+    trace id form one group.
+
+    Returns a dataframe of one row per (run, input_fp) group that fired
+    the rule: run_id (the trace id for a run without a run_id), input_fp, count
+    (calls with that fingerprint in the latest qualifying window), step_index
+    (the step_index of the last call of that window), tool_name, rule_id and
+    label.
     """
     run, fp, step = (
         "attributes.trustabl.run_id",
         "attributes.trustabl.tool.input_fp",
         "attributes.trustabl.step_index",
     )
+    trace, started = "context.trace_id", "start_time"
     tool_spans = spans_df[
         spans_df["attributes.gen_ai.operation.name"] == "execute_tool"
     ].copy()
@@ -76,12 +86,22 @@ def evaluate_tool_loop(spans_df: pd.DataFrame) -> pd.DataFrame:
     ]
     tool_spans = tool_spans[tool_spans[fp].notna() & (tool_spans[fp] != "")]
 
-    # Numeric step order, so step 10 comes after step 9.
+    # A span with no run_id is grouped by its trace instead of being dropped.
+    trace_key = tool_spans[trace] if trace in tool_spans else pd.Series("", index=tool_spans.index)
+    has_run = tool_spans[run].notna() & (tool_spans[run].astype(str) != "")
+    tool_spans["_run"] = tool_spans[run].where(has_run, trace_key).fillna("")
+
+    # Numeric step order, so step 10 comes after step 9; ties by start time, as the SQL does.
     tool_spans["_step"] = pd.to_numeric(tool_spans[step], errors="coerce").fillna(0)
-    tool_spans = tool_spans.sort_values([run, "_step"], kind="stable")
+    tool_spans["_time"] = (
+        pd.to_datetime(tool_spans[started], errors="coerce", utc=True)
+        if started in tool_spans
+        else pd.NaT
+    )
+    tool_spans = tool_spans.sort_values(["_run", "_step", "_time"], kind="stable")
 
     fired = []
-    for run_id, calls in tool_spans.groupby(run, sort=False):
+    for run_id, calls in tool_spans.groupby("_run", sort=False):
         calls = calls.reset_index(drop=True)
         n = len(calls)
         for fingerprint, same in calls.groupby(fp):

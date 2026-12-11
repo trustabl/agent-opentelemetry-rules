@@ -17,6 +17,9 @@
 # start time) has a finish reason in cut_short_reasons: the answer was built on a generation that
 # was cut off or failed.
 #
+# The invoke_agent span must be the ROOT span of the trace (no parent). A nested or sub-agent
+# invoke_agent span that carries exit_reason does not count; the run's own root does.
+#
 # Names. gen_ai.response.finish_reasons and gen_ai.operation.name are standard OpenTelemetry names,
 # read as they are; no trustabl.* key is added and the labels spec is not touched.
 # trustabl.exit_reason is defined in the labels spec and written by the labels SDK today
@@ -37,6 +40,8 @@
 #   - A position can be any of the reasons: one cut-short generation among several candidates
 #     counts. The reasons are the spec's spelling; a provider that writes its own (max_tokens)
 #     needs it added to cut_short_reasons.
+#   - The root is the span with no parent. A trace whose root invoke_agent has a parent in another
+#     service (a remote parent, so ParentSpanId is not empty) is not seen.
 #   - interrupted means the caller closed the stream. A caller that stops reading on purpose, for
 #     example after a stop sequence it matched itself, also reads as interrupted.
 

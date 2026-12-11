@@ -98,6 +98,15 @@ span("cs_embeddings", "e1", "embeddings x", parent="root",
 cs_root("cs_tool_span"); span("cs_tool_span", "t1", "execute_tool x", parent="root",
                               attrs={"gen_ai.operation.name": "execute_tool",
                                      "gen_ai.response.finish_reasons": '["length"]'}, ago=30)  # silent
+cs_root("cs_nested_only", ago=10)                                               # silent: see below
+rows[-1]["parent"] = "up"                                                       # its only invoke_agent has a parent
+cs_chat("cs_nested_only", "c1", ["length"], 30)
+cs_root("cs_nested_final", "max_steps"); cs_chat("cs_nested_final", "c1", ["length"], 30)
+span("cs_nested_final", "sub", "invoke_agent", parent="root",
+     attrs={"gen_ai.operation.name": "invoke_agent", "trustabl.exit_reason": "final_answer"}, ago=10)  # silent: a sub-agent
+cs_root("cs_root_and_sub"); cs_chat("cs_root_and_sub", "c1", ["length"], 30)    # fires once: the root counts
+span("cs_root_and_sub", "sub", "invoke_agent", parent="root",
+     attrs={"gen_ai.operation.name": "invoke_agent", "trustabl.exit_reason": "final_answer"}, ago=10)
 cs_root("cs_old", ago=OLD); cs_chat("cs_old", "c1", ["length"], OLD + 5)         # silent: outside lookback
 cs_root("cs_empty_array"); cs_chat("cs_empty_array", "c1", [], 30)              # edge: empty array, silent
 cs_root("cs_unknown"); cs_chat("cs_unknown", "c1", ["max_tokens"], 30)          # edge: provider's own spelling, silent
@@ -147,6 +156,27 @@ ci("ci_addr_plain", addr="mcp.example.com")                                     
 ci("ci_name_plain", name="invoke_agent planner")                                          # silent
 ci("ci_old", url=f"https://svc:{SECRET}@mcp.example.com/sse", ago=OLD)                    # silent: outside lookback
 ci("ci_empty")                                                                            # silent
+
+# already redacted per the OTel url.full convention, and empty values: silent
+ci("ci_red_userinfo", url="https://REDACTED:REDACTED@mcp.example.com/sse")                # silent: the convention
+ci("ci_red_token_user", url="https://REDACTED@mcp.example.com/sse")                       # silent
+ci("ci_red_sig", url="https://www.example.com/path?color=blue&sig=REDACTED")              # silent: the convention
+ci("ci_red_sig_lower", url="https://files.example.com/a?Signature=redacted")              # silent: any case
+ci("ci_red_all", url="https://REDACTED:REDACTED@h.example.com/p?token=REDACTED&api_key=REDACTED&key=REDACTED")
+ci("ci_empty_token", url="https://api.example.com/v1/items?token=")                       # silent: empty
+ci("ci_empty_token_more", url="https://api.example.com/v1/items?token=&page=2")           # silent: empty, then a param
+ci("ci_empty_two", url="https://api.example.com/v1?token=&key=&sig=")                     # silent
+ci("ci_red_name", name="GET https://REDACTED:REDACTED@h.example.com/x?sig=REDACTED")      # silent: span name
+ci("ci_red_addr", addr="REDACTED:REDACTED@mcp.example.com")                               # silent: server.address
+ci("ci_red_addr_token", addr="REDACTED@mcp.example.com")                                  # silent
+# still fire next to redacted values
+ci("ci_half_red", url=f"https://alice:REDACTED@mcp.example.com/sse")                      # userinfo: user name leaks
+ci("ci_red_then_live_q", url=f"https://api.example.com/v1?sig=REDACTED&token={SECRET}")   # query_key: one live value
+ci("ci_empty_then_live_q", url=f"https://api.example.com/v1?token=&key={SECRET}")         # query_key: empty then live
+ci("ci_two_urls_name", name=f"GET https://REDACTED@a.example.com/x then https://u:{SECRET}@b.example.com/y")
+ci("ci_red_userinfo_live_q", url=f"https://REDACTED:REDACTED@h.example.com/p?token={SECRET}")  # query_key
+ci("ci_red_userinfo_path", url=f"https://REDACTED:REDACTED@h.example.com/mcp/{TOK40}")    # path_token
+ci("ci_red_addr_live", addr=f"{SECRET}@mcp.example.com")                                  # userinfo, not redacted
 
 # ======================================================================= usage_breakdown_exceeds_total
 UB = "ub_"
@@ -214,6 +244,21 @@ for t, ip in (("te_loop", "127.0.0.1"), ("te_meta", "169.254.169.254"), ("te_10"
               ("te_mapped_hex", "::ffff:7f00:1"), ("te_mapped_meta", "::ffff:169.254.169.254"),
               ("te_bracket", "[::1]")):
     te_tree(t, peer=ip)                                                         # all fire
+te_tree("te_v6_unspec", peer="::")                                              # fires: IPv6 unspecified (localhost)
+te_tree("te_v6_unspec_br", peer="[::]")                                         # fires: bracketed
+te_tree("te_v6_unspec_srv", addr="::")                                          # fires: server.address literal, no peer
+te_tree("te_nat64_meta", peer="64:ff9b::a9fe:a9fe")                             # fires: NAT64 of 169.254.169.254
+te_tree("te_nat64_dotted", peer="64:ff9b::169.254.169.254")                     # fires: dotted form
+te_tree("te_nat64_loop", peer="64:ff9b::7f00:1")                                # fires: NAT64 of 127.0.0.1
+te_tree("te_nat64_10", peer="64:ff9b::a00:1")                                   # fires: NAT64 of 10.0.0.1
+te_tree("te_zone_ll", peer="fe80::1%eth0")                                      # fires: zone id cut off
+te_tree("te_zone_ll_br", peer="[fe80::1%eth0]")                                 # fires: bracketed
+te_tree("te_zone_enc", peer="fe80::1%25eth0")                                   # fires: URI-encoded zone
+te_tree("te_zone_loop", peer="::1%lo")                                          # fires
+te_tree("te_zone_srv", addr="fe80::abcd%en0")                                   # fires: server.address literal
+te_tree("te_zone_mapped", peer="::ffff:10.0.0.1%eth0")                          # fires: mapped, with a zone
+te_tree("te_netpeer", attrs={"net.peer.ip": "127.0.0.1"})                       # fires: older net.peer.ip
+te_tree("te_netpeer_meta", attrs={"net.peer.ip": "169.254.169.254"}, addr="example.com")  # fires
 te_tree("te_kind_prefix", peer="127.0.0.1", kind="SPAN_KIND_CLIENT")            # fires: exporter spelling
 te_tree("te_server_addr", addr="10.0.0.5")                                      # fires: no peer, IP literal
 te_tree("te_url_only", peer="127.0.0.1", method=None, url="http://x.example/a")  # fires: url.full, no method
@@ -228,6 +273,15 @@ span("te_two_tools", "http", "GET", parent="t2", kind="Client",
      attrs={"http.request.method": "GET", "network.peer.address": "127.0.0.1"})  # fires once, nearest tool
 
 te_tree("te_public", peer="93.184.216.34")                                      # silent
+te_tree("te_nat64_public", peer="64:ff9b::808:808")                             # silent: NAT64 of 8.8.8.8
+te_tree("te_nat64_public2", peer="64:ff9b::5db8:d822")                          # silent: NAT64 of 93.184.216.34
+te_tree("te_mapped_public", peer="::ffff:8.8.8.8")                              # silent
+te_tree("te_zone_public", peer="2001:db8::1%eth0")                              # silent: zone cut, not internal
+te_tree("te_zone_junk", peer="%eth0")                                           # silent, no error
+te_tree("te_v6_global", peer="2606:4700:4700::1111")                            # silent
+te_tree("te_netpeer_public", attrs={"net.peer.ip": "8.8.8.8"})                  # silent
+te_tree("te_netpeer_loses", peer="8.8.8.8", attrs={"net.peer.ip": "127.0.0.1"})  # silent: network.peer.address wins
+te_tree("te_netpeer_beats_srv", attrs={"net.peer.ip": "8.8.8.8"}, addr="127.0.0.1")  # silent: net.peer.ip before server.address
 te_tree("te_172_32", peer="172.32.0.1")                                         # silent: outside 172.16/12
 te_tree("te_172_15", peer="172.15.255.255")                                     # silent
 te_tree("te_hostname", addr="localhost")                                        # silent: a name is not resolved
@@ -386,7 +440,8 @@ def key_trace_tool(r):
 CASES = {
     "cut_short_generation_answered": (key_run, "cs_", {
         "cs_length", "cs_interrupted", "cs_error", "cs_content_filter", "cs_multi", "cs_generate",
-        "cs_completion", "cs_by_name", "cs_bare", "cs_comma", "cs_after_ok_calls", "cs_order"},
+        "cs_completion", "cs_by_name", "cs_bare", "cs_comma", "cs_after_ok_calls", "cs_order",
+        "cs_root_and_sub"},
         {"cs_multi": {"cut_short": "['content_filter']"}, "cs_length": {"run_id": "cs_length"},
          "cs_comma": {"cut_short": "['length']"}}),
     "credential_in_span_identity": (key_trace_field, "ci_", {
@@ -394,12 +449,20 @@ CASES = {
         "ci_sig/url.full", "ci_key/url.full", "ci_path_token/url.full", "ci_path_token_q/url.full",
         "ci_path_32/url.full", "ci_name_userinfo/span.name", "ci_name_query/span.name",
         "ci_name_path2/span.name", "ci_addr/server.address", "ci_two_fields/url.full",
-        "ci_two_fields/span.name", "ci_not_client/span.name"},
+        "ci_two_fields/span.name", "ci_not_client/span.name", "ci_half_red/url.full",
+        "ci_red_then_live_q/url.full", "ci_empty_then_live_q/url.full", "ci_two_urls_name/span.name",
+        "ci_red_userinfo_live_q/url.full", "ci_red_userinfo_path/url.full", "ci_red_addr_live/server.address"},
         {"ci_userinfo/url.full": {"kind": "userinfo"}, "ci_token_user/url.full": {"kind": "userinfo"},
          "ci_api_key/url.full": {"kind": "query_key"}, "ci_sig/url.full": {"kind": "query_key"},
          "ci_path_token/url.full": {"kind": "path_token"},
          "ci_path_token_q/url.full": {"kind": "path_token"},
-         "ci_name_path2/span.name": {"kind": "path_token"}, "ci_addr/server.address": {"kind": "userinfo"}}),
+         "ci_name_path2/span.name": {"kind": "path_token"}, "ci_addr/server.address": {"kind": "userinfo"},
+         "ci_half_red/url.full": {"kind": "userinfo"}, "ci_red_then_live_q/url.full": {"kind": "query_key"},
+         "ci_empty_then_live_q/url.full": {"kind": "query_key"},
+         "ci_two_urls_name/span.name": {"kind": "userinfo"},
+         "ci_red_userinfo_live_q/url.full": {"kind": "query_key"},
+         "ci_red_userinfo_path/url.full": {"kind": "path_token"},
+         "ci_red_addr_live/server.address": {"kind": "userinfo"}}),
     "usage_breakdown_exceeds_total": (key_trace, "ub_", {
         "ub_read", "ub_sum", "ub_write", "ub_zero_input", "ub_float", "ub_nan_read"},
         {"ub_read": {"cache_read": 60}}),
@@ -407,10 +470,19 @@ CASES = {
         "te_loop", "te_meta", "te_10", "te_172_16", "te_172_31", "te_192", "te_zero", "te_cgnat",
         "te_v6_loop", "te_v6_ula", "te_v6_ll", "te_mapped", "te_mapped_hex", "te_mapped_meta",
         "te_bracket", "te_kind_prefix", "te_server_addr", "te_url_only", "te_deep", "te_named_tool",
-        "te_two_tools", "te_peer_internal_name_public"},
+        "te_two_tools", "te_peer_internal_name_public", "te_v6_unspec", "te_v6_unspec_br", "te_v6_unspec_srv",
+        "te_nat64_meta", "te_nat64_dotted", "te_nat64_loop", "te_nat64_10", "te_zone_ll", "te_zone_ll_br",
+        "te_zone_enc", "te_zone_loop", "te_zone_srv", "te_zone_mapped", "te_netpeer", "te_netpeer_meta"},
         {"te_meta": {"peer_address": "169.254.169.254", "tool_name": "fetch"},
          "te_mapped": {"peer_address": "127.0.0.1"}, "te_mapped_hex": {"peer_address": "127.0.0.1"},
-         "te_bracket": {"peer_address": "::1"}, "te_two_tools": {"tool_name": "inner"}}),
+         "te_bracket": {"peer_address": "::1"}, "te_two_tools": {"tool_name": "inner"},
+         "te_nat64_meta": {"peer_address": "169.254.169.254"},
+         "te_nat64_dotted": {"peer_address": "169.254.169.254"},
+         "te_nat64_loop": {"peer_address": "127.0.0.1"}, "te_nat64_10": {"peer_address": "10.0.0.1"},
+         "te_zone_ll": {"peer_address": "fe80::1"}, "te_zone_ll_br": {"peer_address": "fe80::1"},
+         "te_zone_enc": {"peer_address": "fe80::1"}, "te_zone_loop": {"peer_address": "::1"},
+         "te_zone_mapped": {"peer_address": "10.0.0.1"}, "te_v6_unspec": {"peer_address": "::"},
+         "te_netpeer": {"peer_address": "127.0.0.1"}}),
     "approval_timeout_then_executed": (key_trace_obl, "ap_", {
         "ap_fire/o1", "ap_name_only/o1", "ap_fulfilled_after/o1", "ap_two/o1", "ap_two_ids/o1",
         "ap_two_ids/o2"},
@@ -431,10 +503,10 @@ VARIANTS = [
      {"cs_interrupted", "cs_error", "cs_content_filter", "cs_multi", "cs_after_ok_calls"}),
     ("tool_egress_internal_address", "tool_egress_internal_address",
      "CAST([], 'Array(String)') AS allowed_ranges", "['10.0.0.0/8', '::1/128'] AS allowed_ranges",
-     {"te_10", "te_v6_loop", "te_bracket", "te_server_addr"}),
+     {"te_10", "te_v6_loop", "te_bracket", "te_server_addr", "te_nat64_10", "te_zone_loop", "te_zone_mapped"}),
     ("tool_egress_internal_address", "tool_egress_internal_address",
      "['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',\n"
-     "   '192.168.0.0/16', '::1/128', 'fc00::/7', 'fe80::/10'] AS internal_ranges",
+     "   '192.168.0.0/16', '::/128', '::1/128', 'fc00::/7', 'fe80::/10'] AS internal_ranges",
      "['169.254.0.0/16'] AS internal_ranges",
      None),   # only the metadata range: handled below
     ("server_tool_call_ungoverned", "server_tool_call_ungoverned",
@@ -516,7 +588,8 @@ def main():
         if gone == "ALL":
             expected = set()
         elif gone is None and "internal_ranges" in new:
-            expected = {k for k in want if k.startswith(("te_meta", "te_mapped_meta"))}
+            expected = {k for k in want if k.startswith(("te_meta", "te_mapped_meta", "te_nat64_meta", "te_nat64_dotted",
+                                                         "te_netpeer_meta"))}
         elif gone is None:   # path_token_min_len 20: the 31-character segment now fires, the short one not
             expected = want | {"ci_31/url.full"}
         else:

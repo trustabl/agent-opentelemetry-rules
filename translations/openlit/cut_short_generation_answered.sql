@@ -3,7 +3,8 @@
 -- Rule source: ../../rules/cut_short_generation_answered.yaml
 -- Standard OpenTelemetry names: gen_ai.response.finish_reasons (semantic-conventions-genai PR #678,
 --   commit e2f2e2dc), gen_ai.operation.name. Label: trustabl.exit_reason (labels SDK mark_run_end).
--- Fires per run (trace) whose root invoke_agent span has trustabl.exit_reason = 'final_answer'
+-- Fires per run (trace) whose root invoke_agent span (ParentSpanId = '', so a nested or sub-agent
+-- invoke_agent span does not count) has trustabl.exit_reason = 'final_answer'
 -- while the LAST inference span of the trace (chat, text_completion or generate_content, by span
 -- start time) has a finish reason in cut_short_reasons. Only the last inference span is judged: a
 -- cut-short call that a later call redid is silent. If that span has no finish_reasons, it is silent.
@@ -25,6 +26,7 @@ roots AS (
   SELECT TraceId, SpanAttributes['trustabl.run_id'] AS run_id
   FROM otel.otel_traces
   WHERE (SpanName = 'invoke_agent' OR SpanAttributes['gen_ai.operation.name'] = 'invoke_agent')
+    AND ParentSpanId = ''
     AND SpanAttributes['trustabl.exit_reason'] = 'final_answer'
     AND Timestamp >= now() - toIntervalSecond(lookback_s)
 ),

@@ -17,6 +17,11 @@
 -- (p < q < r) fit one window when r - p <= 4, and the latest window that holds them ends at
 -- min(run length, p + 4).
 --
+-- Lookback: only spans from the last 10 minutes are read (the INTERVAL below), so "the whole run" is
+-- the part of the run inside that lookback. A loop older than it is not seen, and a loop still inside
+-- it fires again on every evaluation: dedupe by trace and step_index (and input_fp, a run can hold
+-- several loops).
+--
 -- Rule source: ../../rules/tool_loop.yaml
 -- Schema reference: ../../attribute-profile.yaml
 

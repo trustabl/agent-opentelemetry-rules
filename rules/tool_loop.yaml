@@ -20,6 +20,14 @@
 # consecutive calls, calls whose side effect is pure are not counted. Calls are ordered by
 # trustabl.step_index; a run shorter than 5 calls is one window. The rule reports the step_index
 # of the last call of the latest qualifying window (per input_fp) in the run.
+#
+# OpenLIT lookback (read this before alerting on it). "The whole run" is the rule's window. The
+# OpenLIT query only reads spans from its lookback (query.sql, 10 minutes by default), so it scans
+# the part of the run that falls inside that lookback, not the whole run beyond it: a loop whose
+# calls are older than the lookback is not seen, and a window that straddles the cutoff loses its
+# older calls. Each evaluation re-reads the same window, so a loop that is still inside the lookback
+# fires again on every evaluation. A consumer should dedupe, by trace and step_index (the key of one
+# loop in one run; for tool_loop add input_fp, one run can hold several loops).
 
 id: trustabl.tool_loop
 title: Repeated tool call with identical arguments

@@ -224,14 +224,18 @@ span start time, because the budget span carries no `trustabl.step_index`. Non-n
 
 - Thresholds and lists are in the `WITH` line of each file: `lookback_s`, `cut_short_reasons`,
   `path_token_min_len`, `internal_ranges`, `allowed_ranges`, `max_depth`, `allowed_server_tools`.
-- `cut_short_generation_answered` judges only the last inference span of the trace (by start time).
+- `cut_short_generation_answered` judges only the last inference span of the trace (by start time),
+  and only when the `invoke_agent` span carrying `exit_reason` is the trace root (`ParentSpanId = ''`).
   `gen_ai.response.finish_reasons` arrives as JSON text; a bare or comma-separated value is read too.
 - `credential_in_span_identity` returns the span, the field and the kind of match (`userinfo`,
-  `query_key`, `path_token`) and never the value.
+  `query_key`, `path_token`) and never the value. It captures the value and filters it (RE2 has no
+  lookahead), so telemetry already redacted per the OTel `url.full` convention is silent: userinfo
+  `REDACTED:REDACTED@` (or empty, or `REDACTED`) and query values `sig=REDACTED` or empty (`?token=`).
 - `tool_egress_internal_address` walks `ParentSpanId` upward with a recursive CTE until an
   `execute_tool` span. It judges `network.peer.address` (the address connected to), or `server.address`
-  when that is an IP literal; IPv4-mapped IPv6 is judged as the IPv4 address. A host name is not
-  resolved.
+  when that is an IP literal; the older `net.peer.ip` is read when `network.peer.address` is absent.
+  A zone id is cut off (`fe80::1%eth0`), and IPv4-mapped IPv6 and NAT64 (`64:ff9b::/96`) are judged as
+  the IPv4 address inside. `::/128` is in the default ranges. A host name is not resolved.
 - `approval_timeout_then_executed` returns nothing on real data until a producer writes
   `trustabl.obligation.id` on the gated tool span. Treat rows as review items.
 - `server_tool_call_ungoverned` reads `gen_ai.output.messages` with the `JSONExtract` functions and
@@ -245,8 +249,18 @@ span start time, because the budget span carries no `trustabl.step_index`. Non-n
 5. It numbers the calls in `step_index` order, takes each fingerprint's call positions and fires when
 three of them fit in 5 consecutive positions (`last - first <= 4`). One row per run and fingerprint;
 `step_index` is the last call of the latest qualifying window and `call_count` the fingerprint's
-count in it. `no_progress.sql` already scanned the whole run; it now returns one row per run with the
-`step_index` of the last call of the latest qualifying window. The cases are in `run_core_queries.py`
+count in it. `no_progress.sql` already scanned the whole run; it now returns one row per run (trace)
+with the `step_index` of the last call of the latest qualifying window. **Output change:** the column
+was `third_step_index` and the query returned one row per qualifying window; it is now `step_index`
+and one row per trace, plus a `windows` count. Update any consumer that reads `third_step_index`.
+
+**Lookback.** "The whole run" is the rule's window, but both queries only read spans from their
+lookback (`query.sql` and `no_progress.sql`: `INTERVAL 10 MINUTE`). They scan the part of the run
+inside that lookback, not the run beyond it: a loop older than the lookback is not seen, and a window
+that straddles the cutoff loses its older calls. Each evaluation re-reads that window, so a loop that
+is still inside the lookback **re-fires on every evaluation**. A consumer should dedupe, by trace and
+`step_index` (plus `input_fp` for `tool_loop`, since a run can hold several loops). Widen the lookback
+past the longest run if you need the whole run. The cases are in `run_core_queries.py`
 (`tl_broke_out`, `tl_window_out` now fire, `tl_clean` and `tl_spread` stay silent) and `run_queries.py`
 (`np_broke_out`, `np_clean`).
 
@@ -286,7 +300,8 @@ The 24.4.1 release changelog lists it ("Analyzer support recursive CTEs", PR #62
 changelog turned the analyzer on by default ("Enable `allow_experimental_analyzer` setting by default",
 PR #61652); OpenLIT's ClickHouse config does not change that. The rest (window functions with
 `row_number()` and `lagInFrame`, the `WINDOW` clause, lambdas in `arrayMap`, `arrayFilter`, `arrayExists`,
-`arrayCount`, `arrayMax`, `arraySort`, `arrayFlatten`, the `JSONExtract*` functions, `isIPAddressInRange`)
+`arrayCount`, `arrayMax`, `arraySort`, `arrayFlatten`, the `JSONExtract*` functions, `isIPAddressInRange`,
+`extractAll`, `has`, `upper`, `IPv6StringToNum`, `IPv4NumToString`, `reinterpretAsUInt32`, `substring`, `reverse`)
 is in the 24.4.1 docs. The pinned test engine, chdb 4.5.1, embeds a newer ClickHouse (26.x); the runners
 also pass on chdb 2.0.4, which embeds ClickHouse 24.5.1, the closest older engine available. They were
 not run on a 24.4.1 server itself.
