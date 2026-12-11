@@ -135,10 +135,10 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries and the OTEL-A query (`write_after_budget_stop`) were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`) and the two OTEL-C queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
-The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
+The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
 
 ## Research rule queries (2026-12-04)
 
@@ -210,6 +210,38 @@ is not covered until an approval label is emitted) and the count of `write` or
 `irreversible` `execute_tool` spans that start strictly after it. The run is the trace, ordered by
 span start time, because the budget span carries no `trustabl.step_index`. Non-numeric
 `remaining_pct` text is NULL, not 0. Tests: `python3 translations/openlit/tests/run_budget_stop_queries.py`.
+
+## OTEL-C queries (credential in span attributes, cost currency)
+
+Two queries, one SQL file each, from the 2026-12-11 research feed. Rule files are in
+[`../../rules/`](../../rules/). Both are active and use no new `trustabl.*` key.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `credential_in_span_attributes` | [`credential_in_span_attributes.sql`](credential_in_span_attributes.sql) | no |
+| `cost_currency_inconsistent` | [`cost_currency_inconsistent.sql`](cost_currency_inconsistent.sql) | no |
+
+- `credential_in_span_attributes` tests the VALUE of every span attribute and every span event
+  attribute against seven credential formats (Anthropic, OpenAI, AWS, GitHub, Slack, Bearer, Google
+  API key; one RE2 alias per kind in the `WITH` line). One row per attribute: trace, span, location
+  (`span`, or the event's name), attribute key and kind. **The row never carries the value** and the
+  query must not be edited to add it. `url.full` and `server.address` are skipped, and the span name
+  is not read, because `credential_in_span_identity` (OTel batch B) reads those three: the two
+  queries cannot report the same value. Formats, not liveness: a revoked key or AWS's documentation
+  example fires. It matches every value in the window, so keep `lookback_s` small.
+- `cost_currency_inconsistent` reads OpenLIT's `gen_ai.usage.cost` and `gen_ai.usage.cost.currency`,
+  which are OpenLIT names and not OpenTelemetry conventions, in traces where some span carries
+  `trustabl.budget.meter = 'money'`. One row per trace and kind: `missing_currency` (spans with a
+  cost and no currency; an empty string counts as none) or `mixed_currency` (more than one currency
+  after trim and upper-case). A trace can give both rows. Run = trace, as in
+  `write_after_budget_stop`.
+- ClickHouse 24.4 (OpenLIT's shipped version): both queries use only `ARRAY JOIN`, `UNION ALL`,
+  `match`, `multiIf`, `has`, `countIf`, `groupUniqArrayIf`, `anyIf`, `arrayConcat`, `trim(BOTH ...)`
+  and `toIntervalSecond`, all far older than 24.4. No lookahead, no newer function.
+- Test: `python3 translations/openlit/tests/run_otel_batch_c_queries.py`. It builds the credential
+  strings at run time, covers every format, JSON and event placement, the skipped fields, the span
+  name, 31 near-miss values that must stay silent, the length boundaries, and checks that no output
+  row or column carries a credential. It also runs `lookback_s` and `skip_fields` variants.
 
 ## Event conditions and names
 

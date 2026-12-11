@@ -1,0 +1,76 @@
+# trustabl.cost_currency_inconsistent
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: openlit/openlit PR #1671,
+# "fix(semconv): add gen_ai.usage.cost.currency attribute to openai spans" (merged 9 Dec 2026,
+# merge commit 4d641e85128f1bd66ea661303a15da8a83a77926). Read from the PR and its patch: it adds
+# SemanticConvention.GEN_AI_USAGE_COST_CURRENCY and a helper, set_span_cost(span, cost,
+# currency="USD"), whose docstring is "Set gen_ai.usage.cost and gen_ai.usage.cost.currency on a
+# span", and moves the instrumentations onto it. The PR summary: "Record the currency for GenAI
+# usage cost consistently, with USD metadata for OpenAI and other instrumented provider spans."
+# Before it, those spans carried gen_ai.usage.cost and no currency.
+#
+# Names. gen_ai.usage.cost and gen_ai.usage.cost.currency are OPENLIT names. They are not in the
+# OpenTelemetry GenAI registry (checked against the semantic-conventions registry at main, 11 Dec
+# 2026: gen_ai.usage.* holds only token counts). They are read as OpenLIT writes them and are
+# listed under openlit_specific in attribute-profile.yaml. trustabl.budget.meter is a labels-spec
+# key (enum money, tokens, tool_calls, fan_out), written by the labels SDK's mark_budget in the
+# Python and Go bindings. No new trustabl.* key. The SDK does not write the cost or the currency;
+# OpenLIT does.
+#
+# Fires on a RUN that binds a money budget: some span of the trace carries trustabl.budget.meter =
+# money. Two findings, one row each (kind):
+#   missing_currency  a span carries gen_ai.usage.cost and no gen_ai.usage.cost.currency
+#   mixed_currency    the spans of the run carry more than one distinct currency
+# Either one means a money total, or a budget_remaining, adds amounts of unlike or unknown unit.
+#
+# Not a duplicate. budget_closest_cap_low_completion and write_after_budget_stop read the budget
+# labels and never cost or currency.
+#
+# Limits.
+#   - The run is the trace (TraceId), as write_after_budget_stop does: the SDK writes
+#     trustabl.run_id on the root span and on tool spans only when the caller passes it.
+#   - The meter label must be on a span of the same trace as the cost. A meter span in another
+#     trace does not make that trace a money run. A run whose closest ceiling is another family
+#     is not read, even if it also spends money.
+#   - Currency codes are compared after trimming and upper-casing, so usd and USD are one currency.
+#     Nothing checks that a code is a valid ISO 4217 code.
+#   - A cost of 0 with no currency still fires: the instrumentation did not state a unit.
+#   - Spans of the trace that arrive outside the lookback are not read, so a trace split by the
+#     window can look consistent.
+#   - The rule needs an emitter that writes the cost. Today that is OpenLIT; a fleet with no
+#     gen_ai.usage.cost anywhere never fires. It does not say which amount is right, only that the
+#     unit is missing or inconsistent.
+
+id: trustabl.cost_currency_inconsistent
+title: A money-budget run has spend with no currency, or in more than one currency
+severity: low
+fix_class: telemetry.set_cost_currency
+
+when:
+  span: any
+  window: per_trace_id
+  condition:
+    all:
+      - span_in_same_trace:
+          field: trustabl.budget.meter
+          in: [money]
+      - any:
+          - any_span_in_group:                 # kind: missing_currency
+              all:
+                - field: gen_ai.usage.cost
+                  present: true
+                - field: gen_ai.usage.cost.currency
+                  present: false
+          - count_distinct: gen_ai.usage.cost.currency   # kind: mixed_currency
+            per: trace_id
+            normalize: trim_upper
+            gt: 1
+
+evidence:
+  - trustabl.budget.meter
+  - trustabl.budget.pack_id
+  - gen_ai.usage.cost.currency
+  - trustabl.run_id
+  - gen_ai.agent.id
+
+shadow: false
