@@ -728,7 +728,8 @@ stop_everywhere:
 # ============================================================
 # Names from standard OpenTelemetry and from OpenLIT (research rules, 2026-12-07)
 # ============================================================
-# Read by rules/guard_evaluation_error.yaml and rules/nested_root_invocation.yaml. None of these is
+# Read by rules/guard_evaluation_error.yaml and rules/nested_root_invocation.yaml, and (the two
+# gen_ai.usage.cost names) rules/cost_currency_inconsistent.yaml. None of these is
 # a trustabl.* label: the standard names are used as the OpenTelemetry GenAI conventions define
 # them, and the guard.* names are used as OpenLIT emits them. Nothing here is added to the labels
 # spec.
@@ -774,3 +775,31 @@ otel_standard_and_openlit_names:
       kind: event attribute (of guard.evaluation)
       type: string
       purpose: The phase the guard ran in (input or output). Evidence.
+    - name: gen_ai.usage.cost
+      on_span: any (OpenLIT instrumentations)
+      type: number (as text in OpenLIT's SpanAttributes map)
+      source: openlit sdk/python/src/openlit/semcov/__init__.py (GEN_AI_USAGE_COST), written by
+        set_span_cost() since openlit/openlit PR #1671, commit 4d641e85128f1bd66ea661303a15da8a83a77926
+      purpose: >
+        The cost of the call. A VENDOR attribute: it is not in the OpenTelemetry GenAI registry
+        (gen_ai.usage.* there holds token counts only). No unit of its own; read with the currency
+        below. Read by cost_currency_inconsistent.
+    - name: gen_ai.usage.cost.currency
+      on_span: any (OpenLIT instrumentations)
+      type: string (a currency code; OpenLIT writes USD)
+      source: same as gen_ai.usage.cost
+      purpose: >
+        The unit of gen_ai.usage.cost. A VENDOR attribute, not an OpenTelemetry convention. Spans
+        written before PR #1671 carry a cost and no currency. Read by cost_currency_inconsistent.
+
+# ============================================================
+# OTel batch C (research feed 2026-12-11)
+# ============================================================
+# rules/credential_in_span_attributes.yaml reads the VALUE of every span attribute and every span
+# event attribute, so it has no fixed attribute list: it matches known credential formats
+# (Anthropic, OpenAI, AWS, GitHub, Slack, Bearer tokens, Google API keys) whatever the key. It skips
+# url.full and server.address, which rules/credential_in_span_identity.yaml (batch B) reads. The
+# finding carries the attribute KEY and the pattern kind, never the value, so this profile lists no
+# attribute for it. rules/cost_currency_inconsistent.yaml reads trustabl.budget.meter (a labels-spec
+# key, above) and the two OpenLIT cost names listed under otel_standard_and_openlit_names. No
+# trustabl.* key is added and the labels spec is not touched.
