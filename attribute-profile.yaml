@@ -140,12 +140,17 @@ payload_layer_2_process_and_authority:
       type: string
       purpose: Semver or git sha of the contract pack.
 
-    # The constraint.* attributes below are NOT emitted by the labels SDK and
-    # are not defined in its spec/keys.json (which reserves trustabl.constraint.id
-    # only). Names are pending a decision by the tech leads; the allowlist
-    # records each one.
+    # trustabl.constraint.decision, .kind and .reason_code are in the labels
+    # spec (profile 1.2.0). The SDK writes them on execute_tool (MarkConstraint),
+    # copied from the OWASP ACS Guardian's answer, using a subset of the enums
+    # listed: decision allow, deny, approve; kind tool_class, sandbox;
+    # reason_code GRANT_MISSING, CEILING. The other constraint.* attributes in
+    # this block (id, binding_id, sha256, data_class) are NOT written by the SDK
+    # and are not defined in its spec/keys.json, which reserves
+    # trustabl.constraint.id. Their names are pending a decision by the tech
+    # leads; the allowlist records each one.
     - name: trustabl.constraint.kind
-      on_span: when a compiled limit applies
+      on_span: execute_tool
       type: enum
       enum: [cost, tool_class, side_effect, sandbox, content, rate, data_class]
       purpose: Generic category of the compiled limit that applied.
@@ -156,7 +161,7 @@ payload_layer_2_process_and_authority:
       purpose: Stable id of the compiled limit (e.g. spend.max_usd, tool.irreversible).
 
     - name: trustabl.constraint.decision
-      on_span: when a compiled limit applies
+      on_span: execute_tool
       type: enum
       enum: [allow, deny, cap, approve, downgrade]
       purpose: The generic authority decision made.
@@ -172,7 +177,7 @@ payload_layer_2_process_and_authority:
       purpose: Hash of the artifact that contained that limit.
 
     - name: trustabl.constraint.reason_code
-      on_span: when a compiled limit applies
+      on_span: execute_tool
       type: enum
       enum: [CEILING, GRANT_MISSING, CLASS_EXCEEDED, NEED_UNPROVEN, CLASS_DETECTED]
       purpose: >
