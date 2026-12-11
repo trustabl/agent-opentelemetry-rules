@@ -140,15 +140,16 @@ payload_layer_2_process_and_authority:
       type: string
       purpose: Semver or git sha of the contract pack.
 
-    # trustabl.constraint.decision, .kind and .reason_code are in the labels
-    # spec (profile 1.2.0). The SDK writes them on execute_tool (MarkConstraint),
-    # copied from the OWASP ACS Guardian's answer, using a subset of the enums
-    # listed: decision allow, deny, approve; kind tool_class, sandbox;
-    # reason_code GRANT_MISSING, CEILING. The other constraint.* attributes in
-    # this block (id, binding_id, sha256, data_class) are NOT written by the SDK
-    # and are not defined in its spec/keys.json, which reserves
-    # trustabl.constraint.id. Their names are pending a decision by the tech
-    # leads; the allowlist records each one.
+    # trustabl.constraint.decision, .kind, .reason_code (profile 1.2.0) and
+    # .data_class (profile 1.3.0) are in the labels spec. The SDK writes them on
+    # execute_tool (MarkConstraint), copied from the OWASP ACS Guardian's answer,
+    # using a subset of the enums listed: decision allow, deny, approve; kind
+    # tool_class, sandbox; reason_code GRANT_MISSING, CEILING, and
+    # GUARDIAN_UNREACHABLE, which the host writes itself when it got no answer.
+    # The other constraint.* attributes in this block (id, binding_id, sha256)
+    # are NOT written by the SDK and are not defined in its spec/keys.json, which
+    # reserves trustabl.constraint.id. Their names are pending a decision by the
+    # tech leads; the allowlist records each one.
     - name: trustabl.constraint.kind
       on_span: execute_tool
       type: enum
@@ -179,20 +180,27 @@ payload_layer_2_process_and_authority:
     - name: trustabl.constraint.reason_code
       on_span: execute_tool
       type: enum
-      enum: [CEILING, GRANT_MISSING, CLASS_EXCEEDED, NEED_UNPROVEN, CLASS_DETECTED]
+      enum: [CEILING, GRANT_MISSING, CLASS_EXCEEDED, NEED_UNPROVEN, CLASS_DETECTED, GUARDIAN_UNREACHABLE]
       purpose: >
         Short mechanism enum. CEILING/GRANT_MISSING/CLASS_EXCEEDED are the
         memo's original v0.1 set (§5.2.3); NEED_UNPROVEN and CLASS_DETECTED
         are added by the DSPM addendum for the "need is proven" model.
+        GUARDIAN_UNREACHABLE (labels profile 1.3.0) is written by the host,
+        not the Guardian, when it asked and got no answer, so it refused the
+        call; rules that count policy denials skip it, since it is an outage.
 
     - name: trustabl.constraint.data_class
-      on_span: when a compiled limit of kind=data_class applies
-      type: enum (optional, repeatable as an array or one event per class)
-      enum: [pii, phi_hipaa, pci, secrets, customer_confidential]
+      on_span: execute_tool
+      type: string array (sorted, each class once)
+      enum: [pii, phi, payment_card, credentials, confidential, financial]
       purpose: >
-        DSPM addendum. Stable taxonomy label only — process metadata
-        ("this step was about HIPAA"), never the sensitive value, row,
-        document, or snippet itself.
+        DSPM addendum. The data the call touched, in Trustabl Guard DSPM's
+        classes (the vocabulary its connectors produce). Stable taxonomy
+        label only — process metadata ("this step was about PHI"), never the
+        sensitive value, row, document, or snippet itself. Absent when Guard
+        named no class, which today is always: Guard does not classify a
+        call's data yet. Stored by OpenLIT's ClickHouse exporter as a JSON
+        string.
 
     - name: trustabl.handoff_id
       on_span: subagent
@@ -288,7 +296,7 @@ research_rules_standard_names:
 # scripts/otel-names-allowlist.txt. Nothing produces them today.
 proposed_not_emitted:
   - name: trustabl.tool.destination_grounded   # boolean, execute_tool, labels SDK. ungrounded_destination
-  - name: trustabl.tool.data_class             # enum (pii, phi_hipaa, pci, secrets, customer_confidential), execute_tool, labels SDK. sensitive_read_external_send
+  - name: trustabl.tool.data_class             # enum (pii, phi, payment_card, credentials, confidential, financial: Guard DSPM's classes), execute_tool, labels SDK. sensitive_read_external_send
   - name: trustabl.tool.egress                 # enum (internal, external), execute_tool, labels SDK. sensitive_read_external_send, denied_then_allowed_sink
   - name: trustabl.tool.output_trust           # enum (trusted, untrusted), execute_tool, labels SDK. untrusted_input_privileged_call
   - name: trustabl.tool.target_class           # enum (agent_config, ...), execute_tool, labels SDK. agent_edits_own_config

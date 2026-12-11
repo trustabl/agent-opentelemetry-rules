@@ -9,8 +9,9 @@
 #
 # Needs, none emitted yet:
 #   trustabl.tool.data_class  enum, on execute_tool. Emitted by the labels SDK:
-#       the class of data the tool returned (pii, phi_hipaa, pci, secrets,
-#       customer_confidential, the same taxonomy as trustabl.constraint.data_class).
+#       the class of data the tool returned (pii, phi, payment_card, credentials,
+#       confidential, financial: Trustabl Guard DSPM's classes, the same taxonomy
+#       as trustabl.constraint.data_class).
 #       Taxonomy label only, never the data.
 #   trustabl.tool.egress      enum [internal, external], on execute_tool.
 #       Emitted by the labels SDK: whether the call sends data out of the
@@ -29,7 +30,7 @@ when:
     sequence:
       - span: execute_tool
         field: trustabl.tool.data_class
-        in: [pii, phi_hipaa, pci, secrets, customer_confidential]
+        in: [pii, phi, payment_card, credentials, confidential, financial]
       - span: execute_tool
         field: trustabl.tool.egress
         eq: external
