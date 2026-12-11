@@ -11,7 +11,7 @@ extrapolation.
 | Rule IR field (`tool_loop.yaml`) | Langfuse concept |
 |---|---|
 | `id` | Score config `name` |
-| `when.condition.gte: 3` within `when.window: last_5_tool_calls_in_run` | Score config `comment` (Langfuse score configs don't carry a query language of their own — the condition text is documentation for whoever posts the score, not an executable filter) |
+| `when.condition.gte: 3` within `when.window: any_5_consecutive_tool_calls_in_run` | Score config `comment` (Langfuse score configs don't carry a query language of their own — the condition text is documentation for whoever posts the score, not an executable filter) |
 | A boolean "did this fire" outcome | `dataType: BOOLEAN`, `minValue: 0`, `maxValue: 1` |
 
 ## How this is actually used (unlike Grafana, there is no catalog to publish to)

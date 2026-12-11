@@ -68,15 +68,47 @@ def agent(run, events=None, name="invoke_agent", ago=60, **kw):
 
 OLD = 1200  # seconds: outside the 10 minute lookback
 
-# ---- tool_loop (query.sql): last 5 calls in a run, same input_fp >= 3, side effect not pure
+# ---- tool_loop (query.sql): any 5 consecutive calls of a run (revised 2026-12-10; it used to be
+# only the last 5), same input_fp >= 3, side effect not pure; step_index is the last call of the
+# latest qualifying window
 for i in (1, 2, 3):
     tool("tl_fire", step_index=str(i), tool__input_fp="fpA", tool__side_effect="read", tool__attempt="1")
 for i in (1, 2):
     tool("tl_two", step_index=str(i), tool__input_fp="fpA", tool__side_effect="read")  # only 2
 for i in (1, 2, 3):
     tool("tl_pure", step_index=str(i), tool__input_fp="fpA", tool__side_effect="pure")
-for i, fp in enumerate(["x", "x", "x", "a", "b", "c"], 1):  # x at 1-3; last 5 = steps 2-6: x twice
+# A loop the agent later broke out of must now fire. This case was silent while only the run's last
+# 5 calls were read (x at 1-3, last 5 = steps 2-6 hold x twice); window 1-5 holds it three times.
+for i, fp in enumerate(["x", "x", "x", "a", "b", "c"], 1):
     tool("tl_window_out", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
+# Dunetrace v0.6.1's example: eight identical calls, then five other calls (13 calls). Fires.
+for i, fp in enumerate(["x"] * 8 + ["a", "b", "c", "d", "e"], 1):
+    tool("tl_broke_out", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
+# A clean run: 13 different calls. Silent.
+for i in range(1, 14):
+    tool("tl_clean", step_index=str(i), tool__input_fp=f"u{i}", tool__side_effect="write")
+# Same fingerprint three times but never within 5 consecutive calls (steps 1, 5, 9). Silent.
+for i, fp in enumerate(["x", "a", "b", "c", "x", "d", "e", "f", "x"], 1):
+    tool("tl_spread", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
+# Edge: steps 1, 5, 6 hold x but 1 and 6 are 5 apart (6 - 1 > 4): silent.
+for i, fp in enumerate(["x", "a", "b", "c", "x", "x"], 1):
+    tool("tl_edge_six", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
+# Edge: steps 1, 3, 5 are the widest fit (5 - 1 = 4): fires, window ends at step 5.
+for i, fp in enumerate(["x", "a", "x", "b", "x"], 1):
+    tool("tl_edge_five", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
+# Edge: a run shorter than 5 calls is one window. Fires, last call is step 4.
+for i, fp in enumerate(["x", "x", "y", "x"], 1):
+    tool("tl_short", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
+# Edge: pure calls are not counted, so they do not separate the three (as before). Fires.
+for i, (fp, se) in enumerate([("x", "write"), ("p", "pure"), ("x", "write"), ("q", "pure"),
+                               ("x", "write")], 1):
+    tool("tl_pure_between", step_index=str(i), tool__input_fp=fp, tool__side_effect=se)
+# Edge: steps arrive out of start order; step_index decides. Spans start 3, 2, 1 but are steps 1-3.
+for i in (3, 2, 1):
+    tool("tl_reorder", step_index=str(i), tool__input_fp="fpA", tool__side_effect="read")
+# Edge: two loops in one run, an early one on x and a later one on y: one row each.
+for i, fp in enumerate(["x", "x", "x", "a", "b", "c", "d", "y", "y", "y"], 1):
+    tool("tl_two_loops", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
 for i, fp in enumerate(["a", "b", "x", "x", "x"], 1):  # last 5 hold x three times
     tool("tl_window_in", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
 for i in (1, 2, 3):
@@ -208,9 +240,19 @@ PREFIX = {"query": "tl_", "query-retry_storm": "rs_", "query-false_idempotent": 
 
 # query file -> (key function, set that must fire, {key: {column: value}} extra checks)
 CASES = {
-    "query": (key_run, {"tl_fire", "tl_window_in", "tl_named", "tl_numeric"},
-              {"tl_fire": {"call_count": 3, "input_fp": "fpA"},
-               "tl_window_in": {"call_count": 3, "input_fp": "x"}}),
+    "query": (key_run, {"tl_fire", "tl_window_in", "tl_named", "tl_numeric", "tl_window_out",
+                        "tl_broke_out", "tl_edge_five", "tl_short", "tl_pure_between",
+                        "tl_reorder", "tl_two_loops"},
+              {"tl_fire": {"call_count": 3, "input_fp": "fpA", "step_index": 3},
+               "tl_window_in": {"call_count": 3, "input_fp": "x", "step_index": 5},
+               "tl_window_out": {"call_count": 3, "input_fp": "x", "step_index": 5},
+               "tl_broke_out": {"call_count": 3, "input_fp": "x", "step_index": 10},
+               "tl_edge_five": {"call_count": 3, "step_index": 5},
+               "tl_short": {"call_count": 3, "step_index": 4},
+               "tl_pure_between": {"call_count": 3, "step_index": 5},
+               "tl_reorder": {"call_count": 3, "step_index": 3},
+               "tl_numeric": {"step_index": 11},
+               "tl_two_loops": {"input_fp": "y", "step_index": 10}}),
     "query-retry_storm": (key_run, {"rs_fire", "rs_five", "rs_named", "rs_multi"},
                           {"rs_fire": {"attempt": 4}, "rs_five": {"attempt": 5}}),
     "query-false_idempotent": (key_run, {"fi_fire", "fi_three"},
@@ -270,6 +312,8 @@ def main():
                 vals = [r.get(col) for r in by_key.get(k, [])]
                 if not any(str(v) == str(val) for v in vals):
                     problems.append(f"{k}.{col} = {vals}, expected {val}")
+        if name == "query" and len(by_key.get("tl_two_loops", [])) != 2:
+            problems.append("tl_two_loops should give one row per fingerprint")
         if name == "query-retry_storm" and len(by_key.get("rs_multi", [])) != 1:
             problems.append("rs_multi should give exactly one row")
         bad += bool(problems)

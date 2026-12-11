@@ -14,7 +14,7 @@ to make the query a submittable monitor rather than a bare query fragment.
 |---|---|
 | `when.span: execute_tool` | `logs("@gen_ai.operation.name:execute_tool")` |
 | `when.condition.count_same: trustabl.tool.input_fp` | `.rollup("count").by("@trustabl.tool.input_fp","@gen_ai.agent.name")` — group and count by the fingerprint (plus agent, so loops aren't conflated across agents) |
-| `when.window: last_5_tool_calls_in_run` | Approximated as `.last("5m")` — same call-count-vs-time-window caveat as the Grafana translation |
+| `when.window: any_5_consecutive_tool_calls_in_run` | Approximated as `.last("5m")`, evaluated continuously, so a loop is seen while it runs whatever happens after it — same call-count-vs-time-window caveat as the Grafana translation. Unchanged by the 2026-12-10 window revision |
 | `when.condition.gte: 3` | `> 3` in the query, and `options.thresholds.critical: 3` |
 | `title` | Monitor `name` |
 | `severity: high` | `tags: ["severity:high"]` and `priority: 2` |

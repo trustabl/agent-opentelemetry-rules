@@ -77,7 +77,7 @@ fields:
     type: string
     required: false
     description: >
-      A human-readable window description (e.g. last_5_tool_calls_in_run).
+      A human-readable window description (e.g. any_5_consecutive_tool_calls_in_run, per_trace_id).
       Deliberately not a formal duration/count grammar in v0.1 — each
       translation pack interprets this into its own native windowing
       construct (e.g. Grafana TraceQL's [5m] range, a Langfuse score
@@ -174,7 +174,7 @@ example:
   maps_to_static: TOOL_IDEMPOTENCY / LOOP_UNBOUNDED
   when:
     span: execute_tool
-    window: last_5_tool_calls_in_run
+    window: any_5_consecutive_tool_calls_in_run   # sliding over step_index order, whole run
     condition:
       count_same: trustabl.tool.input_fp
       gte: 3
@@ -419,6 +419,143 @@ research_rules_2026_12_07_additions:
     used_by: nested_root_invocation
 
 # ============================================================
+# OTEL-B additions (OTel batch B, research feed 2026-12-08 to 2026-12-10)
+# ============================================================
+# Additive: nothing above changes except the tool_loop and no_progress window names (see the first
+# entry). Only conditions new in this batch are listed; any / all, field with eq / in / present /
+# absent_or_not_in, params, sequence, has_ancestor and span_in_same_trace are documented above.
+otel_b_additions:
+  when.window.any_N_consecutive_tool_calls_in_run:
+    description: >
+      REVISION of tool_loop (N = 5) and no_progress (N = 3), which used to read only the run's last N
+      calls (last_5_tool_calls_in_run, last_3_tool_calls_in_run). The window slides over the whole
+      run: calls are ordered by trustabl.step_index (ties by span start time) and the condition is
+      judged on every N consecutive calls. A loop the agent later broke out of is therefore seen.
+      What counts as a loop is unchanged: same thresholds (3 of 5, and 3 in a row), same call filter
+      (tool_loop skips side_effect pure and calls without an input fingerprint; no_progress skips
+      calls without a marker), a run shorter than N calls is one window. The rule reports the
+      step_index of the last call of the latest qualifying window (per input_fp for tool_loop).
+      Source: Dunetrace v0.6.1, docs/detectors.md, commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2.
+      The time-window packs (Grafana, Datadog) are evaluated continuously and are not changed.
+    example:
+      window: any_5_consecutive_tool_calls_in_run
+    used_by: tool_loop, no_progress
+
+  when.condition.last_span_in_trace:
+    type: object (span, condition)
+    description: >
+      Judged on the one span of the group (the trace) that matches `span` and starts last; `condition`
+      is a field condition on that span. A span that lacks the field fails the condition. `span:
+      inference` means gen_ai.operation.name in chat, text_completion, generate_content. Used by
+      cut_short_generation_answered, next to a condition on the root span.
+    example:
+      last_span_in_trace:
+        span: inference
+        condition:
+          field: gen_ai.response.finish_reasons
+          contains_any: cut_short_reasons
+    used_by: cut_short_generation_answered
+
+  when.condition.field with contains_any:
+    type: parameter name (a list)
+    description: >
+      For an attribute that is a string array (gen_ai.response.finish_reasons): true when any element
+      equals any element of the parameter. A plain string value is read as a one-element array.
+    used_by: cut_short_generation_answered
+
+  when.condition.field with matches:
+    type: list of parameter names (regular expressions)
+    description: >
+      True when the attribute matches any of the listed regular expressions (RE2 syntax, so no
+      lookahead). A pattern with a capture group names a value: the condition is true only when a
+      captured value is not in the rule's redacted_values (empty and REDACTED are not credentials), a
+      rule needing this applies the filter after the match. Two pseudo attributes name what is not an attribute: span.name is the span's name,
+      span.kind is its kind (client, server, internal, producer, consumer; compared in lower case,
+      without the SPAN_KIND_ prefix). eq on span.kind compares the same way. A rule that uses matches
+      lists no matched attribute in its evidence, so a hit does not copy a secret.
+    used_by: credential_in_span_identity, tool_egress_internal_address (span.kind)
+
+  when.condition.field with final_path_segment_token:
+    type: number or parameter name (a length)
+    description: >
+      The attribute is a URL or a path. True when its final path segment (before any query or
+      fragment) is at least that many characters of [A-Za-z0-9_-], holds at least one letter and one
+      digit, and is not a UUID: a heuristic for a token in a path.
+    used_by: credential_in_span_identity
+
+  when.condition.field with in_ip_ranges / except_ip_ranges:
+    type: parameter names (lists of CIDR ranges)
+    description: >
+      The attribute is an IP address. True when it is in any range of in_ip_ranges and in none of
+      except_ip_ranges (optional). Brackets are stripped, a zone id (%eth0) is cut off, and an
+      IPv4-mapped (::ffff:0:0/96) or NAT64 (64:ff9b::/96) IPv6 address is judged by the IPv4 address
+      inside it. A value that is not an IP address is false; a host name is not
+      resolved.
+    example:
+      field: network.peer.address
+      in_ip_ranges: internal_ranges
+      except_ip_ranges: allowed_ranges
+    used_by: tool_egress_internal_address
+
+  when.condition.has_ancestor with only span:
+    description: >
+      has_ancestor (research rules 2026-12-07) with same_resource_attribute and stop_at_remote left
+      out: true when any ancestor of the span in the trace is a span named `span`. The walk passes
+      through every span, remote or not. Used by tool_egress_internal_address (an HTTP CLIENT span
+      under an execute_tool span).
+    used_by: tool_egress_internal_address
+
+  when.condition.sum_of_exceeds:
+    type: object (fields, than)
+    description: >
+      True when the sum of the listed numeric attributes is greater than the numeric attribute named
+      by `than`. An absent or non-numeric listed attribute counts as zero but at least one must be
+      present and numeric; `than` must be present and numeric (pair it with `field ... present`).
+      Equal is not greater.
+    example:
+      sum_of_exceeds:
+        fields: [gen_ai.usage.cache_read.input_tokens, gen_ai.usage.cache_write.input_tokens]
+        than: gen_ai.usage.input_tokens
+    used_by: usage_breakdown_exceeds_total
+
+  when.condition.sequence step same_value_as_first / all:
+    description: >
+      Two keys on a step after the first of a sequence. same_value_as_first names an attribute whose
+      value must equal that of the span matched by the first step (a join, here on the obligation
+      id). all is a list of field conditions the span of this step (or of the first step, when it is
+      on the first step) must also meet. later_start_than_first (OTEL-A) orders by start time.
+    example:
+      sequence:
+        - span: any
+          field: trustabl.obligation.status
+          eq: timed_out
+          all: [{field: trustabl.obligation.blocking, eq: true}]
+        - span: execute_tool
+          field: trustabl.obligation.id
+          present: true
+          same_value_as_first: trustabl.obligation.id
+          later_start_than_first: true
+          all: [{field: error.type, present: false}]
+    used_by: approval_timeout_then_executed
+
+  when.condition.message_part_type_in:
+    type: object (field, types, except_original_types)
+    description: >
+      For a structured message attribute (gen_ai.output.messages): a JSON array of messages, each with
+      a parts array. True when some part's type is one of `types` and, for a server_tool_call part,
+      the server tool is not listed in the parameter except_original_types. The server tool is the
+      nested type_original when the nested type is _OTHER, else the nested type, else the part's
+      name. A value that is not that JSON is false. The attribute is opt-in content, so the
+      rule's evidence does not include it.
+    used_by: server_tool_call_ungoverned
+
+  when.condition.span_in_same_trace with has_event:
+    description: >
+      span_in_same_trace (batch D) takes field / in. It also takes has_event (name, where; the
+      research rules 2026-12-07 form): true when some span of the trace has that event.
+    used_by: server_tool_call_ungoverned
+
+# ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
 authored:
@@ -496,6 +633,13 @@ authored:
   - trustabl.nested_root_invocation        # rules/nested_root_invocation.yaml
   # OTEL-A (RudderBench, arXiv:2612.09477)
   - trustabl.write_after_budget_stop       # rules/write_after_budget_stop.yaml
+  # OTEL-B (research feed 2026-12-08 to 2026-12-10; standard OpenTelemetry names, no trustabl.* key)
+  - trustabl.cut_short_generation_answered   # rules/cut_short_generation_answered.yaml
+  - trustabl.credential_in_span_identity     # rules/credential_in_span_identity.yaml
+  - trustabl.tool_egress_internal_address    # rules/tool_egress_internal_address.yaml
+  - trustabl.usage_breakdown_exceeds_total   # rules/usage_breakdown_exceeds_total.yaml
+  - trustabl.approval_timeout_then_executed  # rules/approval_timeout_then_executed.yaml  (shadow: true)
+  - trustabl.server_tool_call_ungoverned     # rules/server_tool_call_ungoverned.yaml
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)

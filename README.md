@@ -53,8 +53,8 @@ data so any observability backend can evaluate it against live agent trace data.
     `instrumentation_degraded`, `dspm_unbound` and `policy_drift`, plus the five active
     P1 rules (`goal_abandonment`, `premature_termination`, `no_progress`,
     `empty_retrieval_answered`, `tool_avoidance`).
-    `tool_loop` uses an exact call-count window via `row_number()` — closer to
-    the rule's intent than the time-window approximation in the Grafana/Datadog
+    `tool_loop` uses an exact call-count window (every 5 consecutive calls of the run, from `row_number()`
+    positions) — closer to the rule's intent than the time-window approximation in the Grafana/Datadog
     packs.
 - [`scripts/`](scripts/) — `create-datadog-monitor.py` posts the `tool_loop` monitor JSON
   ([`translations/datadog/monitor.json`](translations/datadog/monitor.json)) to the Datadog
@@ -379,6 +379,51 @@ addition is the sequence ordering key `later_start_than_first` in `rule-ir-schem
 in the rule header. The OpenLIT query was run in chdb with fire, silent and edge cases
 (`translations/openlit/tests/run_budget_stop_queries.py`). Not run against a live OpenLIT or a real
 SDK trace.
+
+## OTEL-B: research feed 2026-12-08 to 2026-12-10
+
+Six new rules and one revision, built from seven research-sheet rows. Every name is a standard
+OpenTelemetry name or a label already in the labels spec; no `trustabl.*` key was added and the labels
+spec was not touched. Sources, quotes and limits are in each rule header.
+
+| Rule | Severity | Fix class | Shadow |
+|---|---|---|---|
+| [`cut_short_generation_answered`](rules/cut_short_generation_answered.yaml) | medium | `agent.handle_truncated_generation` | no |
+| [`credential_in_span_identity`](rules/credential_in_span_identity.yaml) | medium | `telemetry.redact_identifiers` | no |
+| [`tool_egress_internal_address`](rules/tool_egress_internal_address.yaml) | high | `tool.block_internal_egress` | no |
+| [`usage_breakdown_exceeds_total`](rules/usage_breakdown_exceeds_total.yaml) | low | `instrumentation.fix_usage_tokens` | no |
+| [`approval_timeout_then_executed`](rules/approval_timeout_then_executed.yaml) | high | `obligation.fail_closed_on_timeout` | yes |
+| [`server_tool_call_ungoverned`](rules/server_tool_call_ungoverned.yaml) | medium | `policy.cover_server_tools` | no |
+
+- `cut_short_generation_answered`: a final answer whose last inference span ended with `length`,
+  `interrupted`, `error` or `content_filter` in `gen_ai.response.finish_reasons`.
+- `credential_in_span_identity`: URL userinfo, a credential query parameter or a token-like final path
+  segment in a span name, `url.full` or `server.address`. The evidence never copies the value.
+- `tool_egress_internal_address`: an HTTP client span under an `execute_tool` span whose
+  `network.peer.address` is loopback, link-local (cloud metadata), private or unique-local.
+- `usage_breakdown_exceeds_total`: cache read plus cache write input tokens larger than
+  `gen_ai.usage.input_tokens`.
+- `approval_timeout_then_executed` (shadow): a blocking obligation timed out and a later tool span with
+  the same `trustabl.obligation.id` ran without error. Shadow because nothing writes that id on the
+  gated tool span; the fix needs no new key.
+- `server_tool_call_ungoverned`: a `server_tool_call` part in `gen_ai.output.messages` in a trace that
+  binds a tool policy or a HITL gate. Needs content capture.
+
+**Revision: `tool_loop` and `no_progress`.** The window slides over the whole run in `step_index`
+order instead of reading only the last 5 (last 3) calls, so a loop the agent later broke out of fires
+(Dunetrace v0.6.1). The thresholds and what counts as a loop are unchanged. The rule reports the
+`step_index` of the last call of the latest qualifying window. The OpenLIT queries, the Phoenix
+evaluator and the Dunetrace adapter were updated; the Grafana and Datadog packs are time-window
+approximations evaluated continuously, the Langfuse pack is a score config whose condition is a
+comment (documentation for whoever posts the score, not an executable filter) and the LangSmith pack
+is a manual saved filter that narrows candidate runs; all four only had their window name and notes
+updated. One existing test case (`tl_window_out`, a loop outside the last 5 calls) asserted the old
+behavior and now expects a hit.
+
+IR additions are listed in `rule-ir-schema.yaml` under `otel_b_additions`. The OpenLIT queries were run
+in chdb with fire, silent and edge cases (`translations/openlit/tests/run_otel_batch_b_queries.py`, and
+the tool_loop and no_progress cases in `run_core_queries.py` and `run_queries.py`). Not run against a
+live OpenLIT or a real SDK trace.
 
 ## Status
 

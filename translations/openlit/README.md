@@ -38,14 +38,14 @@ so the translation is a SQL query against `otel.otel_traces`.
 |---|---|
 | `when.span: execute_tool` | `WHERE SpanName = 'execute_tool'` |
 | `when.condition.side_effect_not: pure` | `AND SpanAttributes['trustabl.tool.side_effect'] != 'pure'` |
-| `when.window: last_5_tool_calls_in_run` | `row_number() OVER (PARTITION BY run_id ORDER BY step_index DESC)` sliced to `rn <= 5` — an **exact** call-count window, not a time-window approximation |
-| `when.condition.count_same: trustabl.tool.input_fp` | `GROUP BY run_id, input_fp` + `count(*)` |
-| `when.condition.gte: 3` | `WHERE call_count >= 3` |
+| `when.window: any_5_consecutive_tool_calls_in_run` | `row_number() OVER (PARTITION BY run_id ORDER BY step_index)` positions; three same-fingerprint calls fit a window when `last - first <= 4` — an **exact** call-count window over the whole run, not a time-window approximation |
+| `when.condition.count_same: trustabl.tool.input_fp` | `GROUP BY run_id, input_fp`, with the call positions collected per group |
+| `when.condition.gte: 3` | three positions within 5 (`pos[i+2] - pos[i] <= 4`); `call_count` is the count in the latest such window |
 | `evidence` fields | `tool_name`, `attempt`, `input_fp`, `step_index` all selected |
 
 **Window fidelity:** the ClickHouse `row_number()` window is a closer translation
-of `last_5_tool_calls_in_run` than the Grafana or Datadog packs, which both
-approximate it as a 5-minute time window. The ClickHouse query slices by call
+of `any_5_consecutive_tool_calls_in_run` than the Grafana or Datadog packs, which both
+approximate it as a 5-minute time window. The ClickHouse query windows by call
 count within the run — provided `trustabl.step_index` is monotonic and present
 on every `execute_tool` span.
 
@@ -137,7 +137,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries and the OTEL-A query (`write_after_budget_stop`) were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`) and the six OTEL-B queries (the revised `tool_loop` and `no_progress` included) were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -213,6 +213,59 @@ is not covered until an approval label is emitted) and the count of `write` or
 span start time, because the budget span carries no `trustabl.step_index`. Non-numeric
 `remaining_pct` text is NULL, not 0. Tests: `python3 translations/openlit/tests/run_budget_stop_queries.py`.
 
+## OTEL-B queries (research feed 2026-12-08 to 2026-12-10)
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `cut_short_generation_answered` | [`cut_short_generation_answered.sql`](cut_short_generation_answered.sql) | no |
+| `credential_in_span_identity` | [`credential_in_span_identity.sql`](credential_in_span_identity.sql) | no |
+| `tool_egress_internal_address` | [`tool_egress_internal_address.sql`](tool_egress_internal_address.sql) | no |
+| `usage_breakdown_exceeds_total` | [`usage_breakdown_exceeds_total.sql`](usage_breakdown_exceeds_total.sql) | no |
+| `approval_timeout_then_executed` | [`approval_timeout_then_executed.sql`](approval_timeout_then_executed.sql) | yes |
+| `server_tool_call_ungoverned` | [`server_tool_call_ungoverned.sql`](server_tool_call_ungoverned.sql) | no |
+
+- Thresholds and lists are in the `WITH` line of each file: `lookback_s`, `cut_short_reasons`,
+  `path_token_min_len`, `internal_ranges`, `allowed_ranges`, `max_depth`, `allowed_server_tools`.
+- `cut_short_generation_answered` judges only the last inference span of the trace (by start time),
+  and only when the `invoke_agent` span carrying `exit_reason` is the trace root (`ParentSpanId = ''`).
+  `gen_ai.response.finish_reasons` arrives as JSON text; a bare or comma-separated value is read too.
+- `credential_in_span_identity` returns the span, the field and the kind of match (`userinfo`,
+  `query_key`, `path_token`) and never the value. It captures the value and filters it (RE2 has no
+  lookahead), so telemetry already redacted per the OTel `url.full` convention is silent: userinfo
+  `REDACTED:REDACTED@` (or empty, or `REDACTED`) and query values `sig=REDACTED` or empty (`?token=`).
+- `tool_egress_internal_address` walks `ParentSpanId` upward with a recursive CTE until an
+  `execute_tool` span. It judges `network.peer.address` (the address connected to), or `server.address`
+  when that is an IP literal; the older `net.peer.ip` is read when `network.peer.address` is absent.
+  A zone id is cut off (`fe80::1%eth0`), and IPv4-mapped IPv6 and NAT64 (`64:ff9b::/96`) are judged as
+  the IPv4 address inside. `::/128` is in the default ranges. A host name is not resolved.
+- `approval_timeout_then_executed` returns nothing on real data until a producer writes
+  `trustabl.obligation.id` on the gated tool span. Treat rows as review items.
+- `server_tool_call_ungoverned` reads `gen_ai.output.messages` with the `JSONExtract` functions and
+  needs content capture on. The row names the tool type, never the content.
+- Test: `python3 translations/openlit/tests/run_otel_batch_b_queries.py` (fire, silent and edge cases,
+  and parameter variants that edit the `WITH` line).
+
+### tool_loop and no_progress window (revised 2026-12-10)
+
+`query.sql` (`tool_loop`) now reads every window of 5 consecutive calls of the run, not only the last
+5. It numbers the calls in `step_index` order, takes each fingerprint's call positions and fires when
+three of them fit in 5 consecutive positions (`last - first <= 4`). One row per run and fingerprint;
+`step_index` is the last call of the latest qualifying window and `call_count` the fingerprint's
+count in it. `no_progress.sql` already scanned the whole run; it now returns one row per run (trace)
+with the `step_index` of the last call of the latest qualifying window. **Output change:** the column
+was `third_step_index` and the query returned one row per qualifying window; it is now `step_index`
+and one row per trace, plus a `windows` count. Update any consumer that reads `third_step_index`.
+
+**Lookback.** "The whole run" is the rule's window, but both queries only read spans from their
+lookback (`query.sql` and `no_progress.sql`: `INTERVAL 10 MINUTE`). They scan the part of the run
+inside that lookback, not the run beyond it: a loop older than the lookback is not seen, and a window
+that straddles the cutoff loses its older calls. Each evaluation re-reads that window, so a loop that
+is still inside the lookback **re-fires on every evaluation**. A consumer should dedupe, by trace and
+`step_index` (plus `input_fp` for `tool_loop`, since a run can hold several loops). Widen the lookback
+past the longest run if you need the whole run. The cases are in `run_core_queries.py`
+(`tl_broke_out`, `tl_window_out` now fire, `tl_clean` and `tl_spread` stay silent) and `run_queries.py`
+(`np_broke_out`, `np_clean`).
+
 ## Event conditions and names
 
 - The binding conditions (`absent_binding_type`, `absent_event`, and `value_drift` with `event`
@@ -239,6 +292,21 @@ runners are named in the sections below.
 pip install -r translations/openlit/tests/requirements.txt   # pins chdb
 python3 translations/openlit/tests/run_all.py                # every runner; exit 1 on any failure
 ```
+
+**ClickHouse version.** OpenLIT ships `clickhouse/clickhouse-server:24.4.1` in its `docker-compose.yml`
+(at `openlit/openlit` commit `463a1c1b` and on main, `4d641e85`, 2026-12-09) and, as the default tag, in
+the Helm chart (`openlit/helm`, `charts/openlit/values.yaml`, `clickhouse.image.tag: "24.4.1"`). The
+`otel_traces` DDL is identical at both commits. The queries here need **ClickHouse 24.4 or newer**; the
+newest piece is `WITH RECURSIVE`, used by `nested_root_invocation` and `tool_egress_internal_address`.
+The 24.4.1 release changelog lists it ("Analyzer support recursive CTEs", PR #62074) and the 24.3
+changelog turned the analyzer on by default ("Enable `allow_experimental_analyzer` setting by default",
+PR #61652); OpenLIT's ClickHouse config does not change that. The rest (window functions with
+`row_number()` and `lagInFrame`, the `WINDOW` clause, lambdas in `arrayMap`, `arrayFilter`, `arrayExists`,
+`arrayCount`, `arrayMax`, `arraySort`, `arrayFlatten`, the `JSONExtract*` functions, `isIPAddressInRange`,
+`extractAll`, `has`, `upper`, `IPv6StringToNum`, `IPv4NumToString`, `reinterpretAsUInt32`, `substring`, `reverse`)
+is in the 24.4.1 docs. The pinned test engine, chdb 4.5.1, embeds a newer ClickHouse (26.x); the runners
+also pass on chdb 2.0.4, which embeds ClickHouse 24.5.1, the closest older engine available. They were
+not run on a 24.4.1 server itself.
 
 CI runs `run_all.py` on pull requests (job `openlit-query-tests` in
 `.github/workflows/check-names.yml`).

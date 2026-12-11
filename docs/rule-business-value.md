@@ -15,7 +15,7 @@ Eight rules have an OpenLIT query. "Works" does not mean a query exists for your
 
 | Rule | What it catches, and why it matters | Status | OpenLIT query |
 |---|---|---|---|
-| `tool_loop` | An agent calls the same tool with the same arguments three or more times in its last five calls. It is stuck, burning cost and possibly repeating an action that changes something. | Works | yes |
+| `tool_loop` | An agent calls the same tool with the same arguments three or more times within any five consecutive calls of a run, so a loop the agent later got out of still counts. It is stuck, burning cost and possibly repeating an action that changes something. | Works | yes |
 | `retry_storm` | A single tool call has been retried four or more times. A failing dependency is being hammered, which costs money and can make an outage worse. | Works | yes |
 | `false_idempotent` | A tool declared as having no side effects gave different answers to the same question in one run. Its label cannot be trusted, so safeguards that rely on it may be wrong. | Works | yes |
 | `policy_absent` | An agent run started with no sandbox and no content-safety policy attached. The agent is running without the guardrails it was meant to have. | Works | yes |

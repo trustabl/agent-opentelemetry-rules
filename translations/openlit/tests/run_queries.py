@@ -89,13 +89,32 @@ root("np_ok", "np_ok", "final_answer")                            # a change in 
 for i, m in enumerate(["aaaa", "aaaa", "bbbb", "aaaa", "aaaa"]):
     tool("np_ok", "np_ok", i, "edit", 1000 + i, m)
 
+# A stall the agent later got out of must fire: the whole run is scanned, not only its last 3 calls.
+root("np_broke_out", "np_broke_out", "final_answer")
+for i, m in enumerate(["aaaa", "bbbb", "bbbb", "bbbb", "cccc", "dddd", "eeee"]):
+    tool("np_broke_out", "np_broke_out", i, "edit", 1000 + i, m)       # third bbbb is step 3
+root("np_clean", "np_clean", "final_answer")                            # every marker differs
+for i, m in enumerate(["a1", "b2", "c3", "d4", "e5", "f6"]):
+    tool("np_clean", "np_clean", i, "edit", 1000 + i, m)
+root("np_two", "np_two", "final_answer")                                # two stalls: the later reported
+for i, m in enumerate(["x", "x", "x", "y", "z", "w", "w", "w"]):
+    tool("np_two", "np_two", i, "edit", 1000 + i, m)
+root("np_short", "np_short", "final_answer")                            # two in a row only
+for i, m in enumerate(["x", "x"]):
+    tool("np_short", "np_short", i, "edit", 1000 + i, m)
+root("np_reorder", "np_reorder", "final_answer")                        # spans start out of order
+for i, off in ((2, 1000), (1, 1001), (0, 1002)):
+    tool("np_reorder", "np_reorder", i, "edit", off, "same")           # step_index 0-2 decides
+
+STEP = {"np_fire": 3, "np_broke_out": 3, "np_two": 7, "np_reorder": 2}  # last call of latest window
+
 CASES = {  # query file -> (run ids that must fire)
     "goal_abandonment": {"ga_fire"},
     "premature_termination": {"pt_fire"},
     # pt_none: expected tools declared, none used, so tool_avoidance fires on it too
     "tool_avoidance": {"ta_fire", "pt_none"},
     "empty_retrieval_answered": {"er_fire"},
-    "no_progress": {"np_fire"},
+    "no_progress": {"np_fire", "np_broke_out", "np_two", "np_reorder"},
 }
 
 def main():
@@ -115,8 +134,15 @@ def main():
     for rule, want in CASES.items():
         sql = (HERE / f"{rule}.sql").read_text()
         out = s.query(sql, "JSONEachRow").bytes().decode().strip().splitlines()
-        got = {json.loads(line)["run_id"] for line in out}
+        res = [json.loads(line) for line in out]
+        got = {r["run_id"] for r in res}
         ok = got == want
+        if rule == "no_progress":
+            steps = {r["run_id"]: int(r["step_index"]) for r in res}
+            bad_steps = {k: steps.get(k) for k, v in STEP.items() if steps.get(k) != v}
+            if bad_steps or len(res) != len(got):
+                ok = False
+                print(f"  step_index mismatch {bad_steps} (want {STEP}); rows {len(res)}, runs {len(got)}")
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} {rule}: fired {sorted(got)}, expected {sorted(want)}")
     sys.exit(1 if bad else 0)
