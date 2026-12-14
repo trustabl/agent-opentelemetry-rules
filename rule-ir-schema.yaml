@@ -419,6 +419,59 @@ research_rules_2026_12_07_additions:
     used_by: nested_root_invocation
 
 # ============================================================
+# OTEL-C additions (OTel batch C, research feed 2026-12-11)
+# ============================================================
+# Additive: nothing above changes. Only conditions new in this batch are listed. field with eq /
+# in / present, span_in_same_trace, count_distinct / per, any / all and window per_trace_id are
+# documented above. OTel batch B (not merged when this was written) adds a `field ... matches`
+# condition that tests ONE named attribute; any_attribute_value_matches below tests every attribute
+# of a span and every attribute of its events, and does not depend on it.
+otel_c_additions:
+  when.condition.any_attribute_value_matches:
+    type: object (scope, patterns, skip_fields)
+    description: >
+      True when the VALUE of any attribute in `scope` matches any regular expression of `patterns`,
+      whatever the attribute's key. scope lists where to read: span_attributes (the span's own
+      attributes) and span_event_attributes (the attributes of each of its events). patterns names a
+      parameter that maps a kind to a regular expression (RE2 syntax, so no lookahead); the match is
+      a substring match on the value, and the first kind that matches is the one reported.
+      skip_fields names a parameter, a list of attribute keys that are not read, in either scope. A
+      translation reports the span, the event name (or span), the attribute KEY and the kind. It
+      never reports the value, and a rule that uses this condition lists no matched attribute in its
+      evidence. Used by credential_in_span_attributes.
+    example:
+      any_attribute_value_matches:
+        scope: [span_attributes, span_event_attributes]
+        patterns: credential_patterns
+        skip_fields: skip_fields
+
+  when.condition.any_span_in_group:
+    type: condition
+    description: >
+      True when at least one span of the group (the window, here one trace) meets the nested
+      condition. It lets a per-span test (a field present, another absent) be asked of the whole
+      group. The group's other spans are not required to meet it. Used by cost_currency_inconsistent.
+    example:
+      any_span_in_group:
+        all:
+          - {field: gen_ai.usage.cost, present: true}
+          - {field: gen_ai.usage.cost.currency, present: false}
+
+  when.condition.count_distinct with per trace_id and normalize:
+    description: >
+      count_distinct (stop everywhere batch) counts the distinct values of an attribute within the
+      group named by per. Two additions. per may be trace_id, the trace the span belongs to. normalize
+      names a transform applied to each value before it is counted: trim_upper trims white space and
+      upper-cases. A value that is empty after the transform is not counted, so an absent attribute
+      and an empty one are the same. gt is the comparison already defined for count_distinct.
+    example:
+      count_distinct: gen_ai.usage.cost.currency
+      per: trace_id
+      normalize: trim_upper
+      gt: 1
+    used_by: cost_currency_inconsistent
+
+# ============================================================
 # v0 rules authored (files in rules/)
 # ============================================================
 authored:
@@ -496,6 +549,9 @@ authored:
   - trustabl.nested_root_invocation        # rules/nested_root_invocation.yaml
   # OTEL-A (RudderBench, arXiv:2612.09477)
   - trustabl.write_after_budget_stop       # rules/write_after_budget_stop.yaml
+  # OTEL-C (research feed 2026-12-11; standard OpenTelemetry and OpenLIT names, no trustabl.* key)
+  - trustabl.credential_in_span_attributes   # rules/credential_in_span_attributes.yaml
+  - trustabl.cost_currency_inconsistent      # rules/cost_currency_inconsistent.yaml
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)
