@@ -95,8 +95,11 @@ Attribute and event names follow the labels spec (`spec/keys.json` in
 `agent-reliability-otel-labels`); `scripts/check-otel-names.py` enforces it. Contract identity
 is `trustabl.contract_id` and `trustabl.contract_hash`: the spec reserves both as **resource**
 attributes that the deployment sets through `OTEL_RESOURCE_ATTRIBUTES`; the SDK does not write
-them. `trustabl.contract.version` and the `trustabl.constraint.*` names are not in the spec and
-are allowlisted in `scripts/otel-names-allowlist.txt` until the tech leads decide them. Event
+them. `trustabl.constraint.decision`, `.kind` and `.reason_code` are in the spec (profile
+1.2.0): the SDK writes them on `execute_tool` with `MarkConstraint`, copied from the OWASP ACS
+Guardian's answer. `trustabl.contract.version` and the other `trustabl.constraint.*` names
+(`binding_id`, `sha256`, `data_class`) are not in the spec and are allowlisted in
+`scripts/otel-names-allowlist.txt` until the tech leads decide them. Event
 conditions (`absent_binding_type`, `absent_event`, `value_drift` per key) are defined in
 `rule-ir-schema.yaml`.
 
@@ -116,9 +119,9 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `dspm_unbound` | works | yes |
 | `policy_drift` | works | yes |
 | `contract_drift` | needs deployment to set the resource attributes | no |
-| `irreversible_unguarded` | needs constraint data (policy emitter); fires wrongly if enabled now | no |
-| `constraint_hit` | needs constraint data (policy emitter) | no |
-| `denied_then_answered` | needs constraint data (policy emitter) | no |
+| `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged | no |
+| `constraint_hit` | decision written by the SDK; reads `deny` and `cap`, and the SDK never writes `cap` | no |
+| `denied_then_answered` | decision written by the SDK, `exit_reason` by `mark_run_end`; `trustabl.constraint.data_class` is not written | no |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
