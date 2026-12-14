@@ -22,16 +22,22 @@ from openlit_schema import DDL  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
 
-rows = []  # (span name, seconds ago, trace id, attributes)
+rows = []  # (span name, seconds ago, trace id, attributes, parent span id)
 T = "trustabl"
 
 
-def span(name, ago_s, trace, attrs):
-    rows.append((name, ago_s, trace, attrs))
+def span(name, ago_s, trace, attrs, parent=""):
+    rows.append((name, ago_s, trace, attrs, parent))
 
 
-def root(trace, ago=10, reason="final_answer"):
-    span("invoke_agent", ago, trace, {f"{T}.run_id": "run_" + trace, f"{T}.exit_reason": reason})
+def root(trace, ago=10, reason="final_answer", parent=""):
+    span("invoke_agent", ago, trace, {f"{T}.run_id": "run_" + trace, f"{T}.exit_reason": reason},
+         parent)
+
+
+def sub_agent(trace, ago=20, reason="final_answer"):
+    # A nested invoke_agent span: same run, has a parent.
+    root(trace, ago=ago, reason=reason, parent="p_root")
 
 
 def call(trace, ago, name, decision, step=None, classes=None, reason=None, kind=None):
@@ -75,10 +81,15 @@ call("da_step_wins", 10, "read_db", "allow", step=3, classes=["pii"]); root("da_
 call("da_two", 100, "a", "deny", step=1)
 call("da_two", 90, "b", "deny", step=2, classes=["pii"])
 call("da_two", 50, "b", "allow", step=3, classes=["pii"]); root("da_two")                 # fires for a only
+call("da_root_and_sub", 100, "read_db", "deny", step=1)
+sub_agent("da_root_and_sub"); root("da_root_and_sub")                                      # fires once, not per span
+call("da_sub_only", 100, "read_db", "deny", step=1)
+sub_agent("da_sub_only"); root("da_sub_only", reason="max_steps")                          # silent: only a sub-agent answered
 
 CASES = {
     "denied_then_answered": ("trace_id", {"da_fire", "da_other", "da_before", "da_deny_noclass",
-                                          "da_allow_noclass", "da_tie", "da_step_wins", "da_two"}),
+                                          "da_allow_noclass", "da_tie", "da_step_wins", "da_two",
+                                          "da_root_and_sub"}),
 }
 EXACT = {
     "denied_then_answered": lambda r: (
@@ -86,7 +97,10 @@ EXACT = {
         and {x["trace_id"]: x["run_id"] for x in r}["da_fire"] == "run_da_fire"
         and {x["trace_id"]: x["kinds"] for x in r}["da_fire"] == ["sandbox"]
         and {x["trace_id"]: x["data_classes"] for x in r}["da_other"] == ["pii"]
-        and {x["trace_id"]: x["denied_steps"] for x in r}["da_step_wins"] == [5]),
+        and {x["trace_id"]: x["denied_steps"] for x in r}["da_step_wins"] == [5]
+        and {x["trace_id"]: (x["denials"], x["denied_tools"]) for x in r}["da_root_and_sub"]
+        == (1, ["read_db"])
+        and len([x for x in r if x["trace_id"] == "da_root_and_sub"]) == 1),
 }
 
 
@@ -101,11 +115,11 @@ def main():
     s.query(DDL)
     # One fixed base time, so two spans with the same offset have exactly equal timestamps.
     base = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    for i, (name, ago, trace, a) in enumerate(rows):
+    for i, (name, ago, trace, a, parent) in enumerate(rows):
         m = "map(" + ",".join(f"'{k}','{v}'" for k, v in a.items()) + ")"
         s.query(
             "INSERT INTO otel.otel_traces (Timestamp, TraceId, SpanId, ParentSpanId, SpanName, "
-            f"SpanAttributes) VALUES (toDateTime64('{base}', 9, 'UTC') - toIntervalSecond({ago}), '{trace}', 's{i:03d}', '', "
+            f"SpanAttributes) VALUES (toDateTime64('{base}', 9, 'UTC') - toIntervalSecond({ago}), '{trace}', 's{i:03d}', '{parent}', "
             f"'{name}', {m})"
         )
     bad = 0

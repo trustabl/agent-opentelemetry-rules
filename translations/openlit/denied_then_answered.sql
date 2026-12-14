@@ -11,8 +11,10 @@
 -- an outage, not a policy decision, and is not read.
 -- Later = higher trustabl.step_index when both calls carry one, otherwise a later span start time;
 -- equal is not later.
--- A run is a trace. The root invoke_agent span only exports when it ends, so a row means the run
--- has finished. Spans are matched by SpanName or gen_ai.operation.name.
+-- A run is a trace. Only its root invoke_agent span is read (ParentSpanId = '', so a nested or
+-- sub-agent invoke_agent span that also ends with final_answer does not count, and cannot repeat a
+-- denial). The root only exports when it ends, so a row means the run has finished. Spans are
+-- matched by SpanName or gen_ai.operation.name.
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at
 --   github.com/openlit/openlit commit 463a1c1b3cd72a94fab4155efe0f28d90d87fe95
 --   (table `otel_traces`, the OpenTelemetry ClickHouse exporter layout).
@@ -28,6 +30,7 @@ roots AS (
   SELECT TraceId, SpanAttributes['trustabl.run_id'] AS run_id
   FROM otel.otel_traces
   WHERE (SpanName = 'invoke_agent' OR SpanAttributes['gen_ai.operation.name'] = 'invoke_agent')
+    AND ParentSpanId = ''
     AND SpanAttributes['trustabl.exit_reason'] = 'final_answer'
     AND Timestamp >= now() - toIntervalSecond(lookback_s)
 ),
