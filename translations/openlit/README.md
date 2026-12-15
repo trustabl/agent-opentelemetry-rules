@@ -137,7 +137,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the two OTEL-C queries, the two OTL-124 render queries and the two OTL-125 template evaluation queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries and the two OTL-126 egress TLS queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -293,6 +293,27 @@ Two queries, one SQL file each, from Research Randy SCOPE-074 (OTL-125). Rule fi
   and edge cases (one pass, unlabelled, pass counts written as `2.0`, ` 2`, `02`, `2e0`, `-1`, empty,
   `two`, `inf` and `nan`, 10 passes, every outside origin, `mixed`, `operator` with two passes that
   fires only the second-pass rule, outside the lookback for both rules).
+
+## OTL-126 queries (client TLS posture)
+
+Two queries, one SQL file each, from Research Randy SCOPE-075 (OTL-126). Rule files are in
+[`../../rules/`](../../rules/). Both read the egress TLS span attributes from `SpanAttributes`
+(labels profile 1.4.0). `egress_tls_unverified` is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `egress_tls_retry_unverified` | [`egress_tls_retry_unverified.sql`](egress_tls_retry_unverified.sql) | no |
+| `egress_tls_unverified` | [`egress_tls_unverified.sql`](egress_tls_unverified.sql) | yes |
+
+- Both return one row per matching span with its `tls_verify`, `server_address` and `provider`,
+  the rules' evidence. A missing `server.address` or `gen_ai.provider.name` comes back empty.
+- `egress_tls_retry_unverified` matches `trustabl.egress.tls_downgrade` = `retry_unverified`.
+- `egress_tls_unverified` matches `trustabl.egress.tls_verify` in `off` or `not_tls`; `full` and
+  `custom_ca` stay silent. Its first line says `(SHADOW)` and its header says why.
+- Test: `python3 translations/openlit/tests/run_otl_126_egress_tls_queries.py` covers fire, silent
+  and edge cases (unlabelled, `full`, `custom_ca`, `off` and `not_tls` without a downgrade that
+  fire only the unverified rule, `off` and `not_tls` with `retry_unverified` that fire both, no
+  host or provider written, outside the lookback for both rules).
 
 ## Event conditions and names
 
