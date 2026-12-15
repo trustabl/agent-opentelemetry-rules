@@ -122,6 +122,8 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged | no |
 | `constraint_hit` | decision written by the SDK; reads `deny` and `cap`, and the SDK never writes `cap` | no |
 | `denied_then_answered` | decision written by the SDK, `exit_reason` by `mark_run_end`; `trustabl.constraint.data_class` is not written | no |
+| `agent_output_raw_html` | works once the host calls `mark_render` (labels profile 1.4.0) | yes |
+| `agent_link_unchecked_scheme` | works once the host calls `mark_render` with `link_scheme` (labels profile 1.4.0) | yes |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -356,6 +358,31 @@ Two conditions were added to `rule-ir-schema.yaml`: `has_event` and `has_ancesto
 and a chdb runner (`translations/openlit/tests/run_research_rules_2026_12_07_queries.py`, with
 fire, silent and edge cases, including a remote-parent case that must stay silent) are in
 `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
+## OTL-124: agent output display
+
+Two rules from Research Randy SCOPE-073 (OTL-124). Both read the `trustabl.render` span event that
+the labels SDK writes from profile 1.4.0 (`mark_render` / `markRender` / `MarkRender`, one event
+per time model, agent or tool output is shown to a person). Both are active. The event and its five
+attributes are listed in `attribute-profile.yaml`; the rules use the existing `has_event` condition.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `agent_output_raw_html` | high | SiYuan GHSA-3rvg-qxwg-f3c6 | no |
+| `agent_link_unchecked_scheme` | high | Coder GHSA-5wcx-v9qj-4gj6 | no |
+
+- `agent_output_raw_html`: a span has a `trustabl.render` event with `trustabl.render.mode =
+  raw_html`. Origin is not filtered (every origin is untrusted). Reports surface, origin and
+  renderer privilege; severity stays high with `node_integration`, which is shown as evidence.
+  Limit: only hosts that call the helper are seen, and a display with no recording span leaves
+  nothing.
+- `agent_link_unchecked_scheme`: a span has a `trustabl.render` event with
+  `trustabl.render.link_scheme = unchecked`, on any surface. `allowlisted` and `none` (links shown
+  inert) stay silent. Limit: as above, and an event without `link_scheme` (unknown) is not seen.
+
+OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_124_render_queries.py`, with
+fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or a
+real SDK trace.
 
 ## OTEL-A: write after the budget said stop
 
