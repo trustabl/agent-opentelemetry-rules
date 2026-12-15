@@ -488,7 +488,8 @@ with `eq` and `in`. It reports `trustabl.obligation.protection`, `trustabl.oblig
 
 Not a duplicate: `obligation_blocking_open` reads blocking duties on any path; this rule reads the
 path. Co-firing is expected: a substitute span with status `pending` and
-`trustabl.obligation.blocking` `true` also fires `obligation_blocking_open`, and one with
+`trustabl.obligation.blocking` `true` also fires `obligation_blocking_open` once the duty is older
+than that rule's minimum age, and one with
 `timed_out` also fires `obligation_timed_out`. The rules fire together for one event and point to
 different fixes: this rule, enforce the protection at execution; `obligation_blocking_open` and
 `obligation_timed_out`, the open or expired duty. No producer writes `path` yet (the Console gateway or the agent framework's tool wrapper is

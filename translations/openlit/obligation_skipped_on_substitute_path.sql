@@ -16,7 +16,8 @@
 --   the finding (the effect already ran without it); updating the status on the effect span itself
 --   does, so producers write status once, at the effect.
 -- Co-firing is expected: a substitute span with status pending and trustabl.obligation.blocking
---   true also fires obligation_blocking_open, and one with timed_out also fires
+--   true also fires obligation_blocking_open once the duty is older than that rule's minimum
+--   age, and one with timed_out also fires
 --   obligation_timed_out. They fire together for one event and point to different fixes: this
 --   rule, enforce the protection at execution; obligation_blocking_open and obligation_timed_out,
 --   the open or expired duty.
