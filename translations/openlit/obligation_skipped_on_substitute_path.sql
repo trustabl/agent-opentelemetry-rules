@@ -12,8 +12,14 @@
 --   (the protection was not met). planned and unknown paths, and fulfilled, stay silent. Reports
 --   the protection, the obligation id, its trigger and the tool name, the rule's evidence.
 -- No window: producers write path only on the effect span, with the status at that moment, so
---   each span is read on its own. A later span saying fulfilled does not clear the finding: the
---   effect already happened without its protection.
+--   each span is read on its own. A later span reporting the obligation fulfilled does not clear
+--   the finding (the effect already ran without it); updating the status on the effect span itself
+--   does, so producers write status once, at the effect.
+-- Co-firing is expected: a substitute span with status pending and trustabl.obligation.blocking
+--   true also fires obligation_blocking_open, and one with timed_out also fires
+--   obligation_timed_out. They fire together for one event and point to different fixes: this
+--   rule, enforce the protection at execution; obligation_blocking_open and obligation_timed_out,
+--   the open or expired duty.
 -- Limits: only producers that write path are seen, and only on the effect span.
 --   gen_ai.tool.name is there only when the obligation is written on the tool span itself; on a
 --   child of it, tool_name comes back empty. Values are compared exactly, as the evaluator does.

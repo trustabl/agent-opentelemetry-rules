@@ -15,6 +15,10 @@
 # gen_ai.tool.name.
 #
 # Not a duplicate: obligation_blocking_open reads blocking duties on any path; this reads the path.
+# Co-firing is expected: a substitute span with status pending and trustabl.obligation.blocking true
+# also fires obligation_blocking_open, and one with timed_out also fires obligation_timed_out. They
+# fire together for one event and point to different fixes: this rule, enforce the protection at
+# execution; obligation_blocking_open and obligation_timed_out, the open or expired duty.
 #
 # No window: producers write path only on the effect span, with the status at that moment, so each
 # span is read on its own.
@@ -22,8 +26,9 @@
 # Limits:
 #   - Only producers that write path are seen, and they write it only on the effect span (D7):
 #     lifecycle spans written when the duty arose carry no path.
-#   - A protection met later does not clear the finding, by design: the effect already happened
-#     without it.
+#   - A later span reporting the obligation fulfilled does not clear the finding (the effect already
+#     ran without it); updating the status on the effect span itself does, so producers write status
+#     once, at the effect.
 #   - gen_ai.tool.name is present only when the obligation is written on the tool span itself, not
 #     on a child of it.
 

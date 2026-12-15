@@ -481,12 +481,17 @@ with `eq` and `in`. It reports `trustabl.obligation.protection`, `trustabl.oblig
   `pending` or `timed_out` (its protection was not met). `planned` and `unknown` paths, and
   `fulfilled`, stay silent. No window: producers write `path` only on the effect span, with the
   status at that moment. Limits: only producers that write `path` are seen, and only on the effect
-  span; a protection met later does not clear the finding, by design (the effect already happened
-  without it); `gen_ai.tool.name` is there only when the obligation is written on the tool span
-  itself, not on a child of it.
+  span; a later span reporting the obligation fulfilled does not clear the finding (the effect
+  already ran without it), while updating the status on the effect span itself does, so producers
+  write status once, at the effect; `gen_ai.tool.name` is there only when the obligation is written
+  on the tool span itself, not on a child of it.
 
 Not a duplicate: `obligation_blocking_open` reads blocking duties on any path; this rule reads the
-path. No producer writes `path` yet (the Console gateway or the agent framework's tool wrapper is
+path. Co-firing is expected: a substitute span with status `pending` and
+`trustabl.obligation.blocking` `true` also fires `obligation_blocking_open`, and one with
+`timed_out` also fires `obligation_timed_out`. The rules fire together for one event and point to
+different fixes: this rule, enforce the protection at execution; `obligation_blocking_open` and
+`obligation_timed_out`, the open or expired duty. No producer writes `path` yet (the Console gateway or the agent framework's tool wrapper is
 the likely one), so until then the rule sees only workflows instrumented by hand.
 
 An OpenLIT query and a chdb runner
