@@ -1,0 +1,46 @@
+# trustabl.agent_link_unchecked_scheme
+#
+# Research rule (Research Randy SCOPE-073, OTL-124). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Sources: Coder advisory GHSA-5wcx-v9qj-4gj6 (an agent-reported status
+# link could carry a javascript: scheme and run when clicked) and SiYuan advisory
+# GHSA-3rvg-qxwg-f3c6 (agent output shown to a person without neutralizing it). Reads the
+# trustabl.render span event from the labels SDK (agent-reliability-otel-labels, profile 1.4.0):
+# mark_render writes one event on the host's current span each time model, agent or tool output
+# is shown to a person.
+#
+# Fires on a span that has a trustabl.render event whose trustabl.render.link_scheme is
+# unchecked: links in the output were made clickable without checking their scheme, so a
+# javascript: link can run in the viewer. Any surface counts: a javascript: link in a chat message
+# is the same bug as one in a status link. allowlisted (schemes were checked) and none (links
+# shown inert) stay silent.
+#
+# Not a duplicate: no other rule reads trustabl.render. agent_output_raw_html reads the same event
+# for how the output was inserted (raw HTML), not for its links.
+#
+# Limits:
+#   - Only hosts that call the helper (mark_render / markRender / MarkRender) and pass
+#     trustabl.render.link_scheme are seen; an event without it (unknown) stays silent.
+#   - A display with no recording span current leaves no event, so nothing is seen.
+#   - Severity stays high even when trustabl.render.renderer_privilege is node_integration (the
+#     rule format has one severity per rule); the privilege is shown as evidence.
+#   - The evaluator reports one finding per span (first matching event); the OpenLIT query
+#     reports one row per event.
+
+id: trustabl.agent_link_unchecked_scheme
+title: An agent-reported link was shown without a scheme check
+severity: high
+fix_class: render.allowlist_link_scheme
+
+when:
+  span: any
+  condition:
+    has_event:
+      name: trustabl.render
+      where:
+        trustabl.render.link_scheme: unchecked
+
+evidence:
+  - trustabl.render.origin
+  - trustabl.render.renderer_privilege
+
+shadow: false

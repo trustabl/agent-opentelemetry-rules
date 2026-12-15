@@ -254,6 +254,32 @@ payload_layer_2_process_and_authority:
             the named contract (hand-written ACS, vendor default) — never
             claim it came from an IR it didn't (memo §5.2.2).
 
+    - name: trustabl.render
+      on_span: the host span current when output is displayed (e.g. its chat-turn span)
+      repeatable: true
+      description: >
+        One event per time the host shows model, agent or tool output to a
+        person (OTL-124). A reply shown while streaming and again when final
+        is two events, because the two displays can differ. Never carries the
+        displayed text or link.
+      fields:
+        - name: trustabl.render.surface
+          type: enum
+          enum: [chat_stream, chat_final, chat_reload, status_link, other]
+        - name: trustabl.render.origin
+          type: enum
+          enum: [model_output, agent_reported, tool_output]
+        - name: trustabl.render.mode
+          type: enum
+          enum: [text, sanitized_html, raw_html]
+        - name: trustabl.render.link_scheme
+          type: enum
+          enum: [allowlisted, unchecked, none]
+          note: Any surface whose display can hold a clickable link; none = links shown inert; absent = unknown.
+        - name: trustabl.render.renderer_privilege
+          type: enum
+          enum: [sandboxed, node_integration, unknown]
+
 # ============================================================
 # Standard OpenTelemetry names read by the research rules (2026-12-04)
 # ============================================================
