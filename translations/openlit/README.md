@@ -279,18 +279,20 @@ Two queries, one SQL file each, from Research Randy SCOPE-074 (OTL-125). Rule fi
 | `template_eval_second_pass` | [`template_eval_second_pass.sql`](template_eval_second_pass.sql) | no |
 | `template_eval_untrusted_template` | [`template_eval_untrusted_template.sql`](template_eval_untrusted_template.sql) | yes |
 
-- Both return one row per matching span with its origin, renderer, `context_secrets` and
-  `render_passes` (empty when not written).
-- `template_eval_second_pass` reads `trustabl.template_eval.render_passes` with `toInt64OrZero`,
-  because `SpanAttributes` is `Map(String, String)`: the comparison is numeric (`10` fires), and a
-  missing or non-integer value is 0 and stays silent.
+- Both return one row per matching span with its origin, renderer and `context_secrets`, the
+  rules' evidence; `template_eval_second_pass` also returns `render_passes`.
+- `template_eval_second_pass` reads `trustabl.template_eval.render_passes` the way the evaluator
+  reads a number, because `SpanAttributes` is `Map(String, String)`: surrounding whitespace
+  trimmed, then `toFloat64OrZero`, finite and `>= 2`. The comparison is numeric (`10` fires), and
+  `2.0`, ` 2`, `02` and `2e0` fire. A missing, empty, non-numeric (`two`), infinite (`inf`) or NaN
+  value stays silent.
 - `template_eval_untrusted_template` matches `trustabl.template_eval.input_origin` in `run_conf`,
   `external_content`, `model_output`, `tool_output` or `mixed`; `operator` stays silent. Its first
   line says `(SHADOW)` and its header says why.
 - Test: `python3 translations/openlit/tests/run_otl_125_template_eval_queries.py` covers fire, silent
-  and edge cases (one pass, unlabelled, a non-integer pass count, 10 passes, every outside origin,
-  `mixed`, `operator` with two passes that fires only the second-pass rule, outside the lookback for
-  both rules).
+  and edge cases (one pass, unlabelled, pass counts written as `2.0`, ` 2`, `02`, `2e0`, `-1`, empty,
+  `two`, `inf` and `nan`, 10 passes, every outside origin, `mixed`, `operator` with two passes that
+  fires only the second-pass rule, outside the lookback for both rules).
 
 ## Event conditions and names
 

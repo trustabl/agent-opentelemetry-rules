@@ -2,14 +2,14 @@
 --
 -- Rule source: ../../rules/template_eval_untrusted_template.yaml
 -- Reads the span attributes trustabl.template_eval.input_origin,
---   trustabl.template_eval.renderer, trustabl.template_eval.context_secrets and
---   trustabl.template_eval.render_passes (agent-reliability-otel-labels, profile 1.4.0; written
---   by mark_template_eval on the span of the task or tool that rendered the template field).
+--   trustabl.template_eval.renderer and trustabl.template_eval.context_secrets
+--   (agent-reliability-otel-labels, profile 1.4.0; written by mark_template_eval on the span of
+--   the task or tool that rendered the template field).
 -- Fires once per span whose trustabl.template_eval.input_origin is run_conf, external_content,
 --   model_output, tool_output or mixed: text from outside the template's author was evaluated as
 --   a template. operator (author-written template text) stays silent, even when the values it
---   inserts came from outside. Reports origin, renderer, whether secrets were reachable and the
---   pass count.
+--   inserts came from outside. Reports origin, renderer and whether secrets were reachable, the
+--   rule's evidence.
 -- SHADOW: a component that renders text another component built at run time (a decorator
 --   rendering a function's returned prompt) cannot tell it from a constant template, so the
 --   producer contract has it write mixed. That makes this query report safe constant templates
@@ -32,7 +32,6 @@ SELECT
   SpanAttributes['trustabl.template_eval.input_origin']    AS input_origin,
   SpanAttributes['trustabl.template_eval.renderer']        AS renderer,
   SpanAttributes['trustabl.template_eval.context_secrets'] AS context_secrets,
-  SpanAttributes['trustabl.template_eval.render_passes']   AS render_passes,
   'trustabl.template_eval_untrusted_template' AS rule_id,
   'high'                                      AS severity
 FROM otel.otel_traces

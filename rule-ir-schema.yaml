@@ -586,11 +586,13 @@ otel_a_additions:
 # ============================================================
 # OTL-125 addition (rules/template_eval_second_pass.yaml)
 # ============================================================
-# Additive: nothing above changes. field with gt, lt and lte are documented above; gte is the same
-# comparison, inclusive.
+# Additive: nothing above changes, and no new form is added. This documents a form rules already
+# use: field with gte (retry_storm, trustabl.tool.attempt >= 4). field with gt, lt and lte are
+# documented above; gte is the same comparison, inclusive.
 otl_125_additions:
   when.condition.field with gte:
     type: number or parameter name
     description: >
       True when the field's value is a number greater than or equal to the value. A missing or
-      non-numeric value is false. Used by template_eval_second_pass (render_passes >= 2).
+      non-numeric value is false. Used by retry_storm (trustabl.tool.attempt >= 4) and
+      template_eval_second_pass (render_passes >= 2).

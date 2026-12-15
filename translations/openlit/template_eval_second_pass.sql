@@ -15,13 +15,16 @@
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at
 --   github.com/openlit/openlit commit 463a1c1b3cd72a94fab4155efe0f28d90d87fe95
 --   (table `otel_traces`, the OpenTelemetry ClickHouse exporter layout).
--- Types: SpanAttributes is Map(String, String), so render_passes is read with toInt64OrZero
---   (a missing or non-integer value is 0 and stays silent). Table name: adjust
+-- Types: SpanAttributes is Map(String, String), so render_passes is read as the evaluator reads a
+--   number: surrounding whitespace trimmed, then parsed as a float (2, 2.0, 02 and 2e0 all fire).
+--   A missing, empty, non-numeric, infinite or NaN value stays silent. Table name: adjust
 --   `otel.otel_traces` if yours differs.
--- Parameters: the WITH line is the only thing to edit.
+-- Parameters: lookback_s in the WITH clause is the only thing to edit.
 --   lookback_s  how far back to read (default 86400, 24 h).
 
-WITH 86400 AS lookback_s
+WITH 86400 AS lookback_s,
+     toFloat64OrZero(trim(BOTH ' \t\n\v\f\r'
+       FROM SpanAttributes['trustabl.template_eval.render_passes'])) AS passes_n
 SELECT
   TraceId,
   SpanId,
@@ -33,6 +36,6 @@ SELECT
   'trustabl.template_eval_second_pass' AS rule_id,
   'high'                               AS severity
 FROM otel.otel_traces
-WHERE toInt64OrZero(SpanAttributes['trustabl.template_eval.render_passes']) >= 2
+WHERE isFinite(passes_n) AND passes_n >= 2
   AND Timestamp >= now() - toIntervalSecond(lookback_s)
 ORDER BY Timestamp DESC;

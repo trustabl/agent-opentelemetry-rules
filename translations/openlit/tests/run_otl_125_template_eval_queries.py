@@ -54,8 +54,18 @@ span("p_ten", "s1", "execute_task", attrs=tpl("operator", 10))                  
 #   number, not as text ('10' < '2' as strings)
 span("p_once", "s1", "execute_task", attrs=tpl("operator", 1))                    # silent
 span("p_none", "s1", "execute_task")                                              # silent: unlabelled
-span("p_not_int", "s1", "execute_task", attrs=tpl("operator", "two"))             # silent: not an integer
 span("p_old", "s1", "execute_task", attrs=tpl("operator", 2), ago_s=3 * 86400)    # silent: outside lookback
+# render_passes read as the evaluator reads a number: trim spaces, parse as a float, finite only.
+span("p_float", "s1", "execute_task", attrs=tpl("operator", "2.0"))               # fires
+span("p_space", "s1", "execute_task", attrs=tpl("operator", " 2"))                # fires: trimmed
+span("p_lead0", "s1", "execute_task", attrs=tpl("operator", "02"))                # fires
+span("p_exp", "s1", "execute_task", attrs=tpl("operator", "2e0"))                 # fires
+span("p_tab", "s1", "execute_task", attrs=tpl("operator", "\t2\n"))              # fires: tab and newline trimmed
+span("p_neg", "s1", "execute_task", attrs=tpl("operator", "-1"))                  # silent: below 2
+span("p_empty", "s1", "execute_task", attrs=tpl("operator", ""))                  # silent: not a number
+span("p_word", "s1", "execute_task", attrs=tpl("operator", "two"))                # silent: not a number
+span("p_inf", "s1", "execute_task", attrs=tpl("operator", "inf"))                 # silent: not finite
+span("p_nan", "s1", "execute_task", attrs=tpl("operator", "nan"))                 # silent: not finite
 
 # ---------------- template_eval_untrusted_template
 span("u_model", "s1", "execute_tool", attrs=tpl("model_output", 1, renderer="tool"))  # fires
@@ -69,7 +79,8 @@ span("u_old", "s1", "execute_task", attrs=tpl("model_output", 1), ago_s=3 * 8640
 
 CASES = {
     "template_eval_second_pass": ("TraceId", {"p_fire", "p_three", "p_ten", "u_mixed",
-                                              "u_operator"}),
+                                              "u_operator", "p_float", "p_space", "p_lead0",
+                                              "p_exp", "p_tab"}),
     "template_eval_untrusted_template": ("TraceId", {"u_model", "u_runconf", "u_external", "u_tool",
                                                      "u_mixed", "p_three"}),
 }
@@ -78,6 +89,14 @@ CASES = {
 def full(r):
     return sorted((x["TraceId"], x["input_origin"], x["renderer"], x["context_secrets"],
                    x["render_passes"], x["rule_id"], x["severity"]) for x in r)
+
+
+def untrusted(r):
+    # Rule B's evidence is origin, renderer and context_secrets; it reports no pass count.
+    if any("render_passes" in x for x in r):
+        return None
+    return sorted((x["TraceId"], x["input_origin"], x["renderer"], x["context_secrets"],
+                   x["rule_id"], x["severity"]) for x in r)
 
 
 # Exact rows: one row per span, with every evidence attribute a reviewer needs.
@@ -89,15 +108,20 @@ EXACT = {
             ("p_ten", "operator", "task_runner", "false", "10"),
             ("u_mixed", "mixed", "decorator", "false", "3"),
             ("u_operator", "operator", "task_runner", "false", "2"),
+            ("p_float", "operator", "task_runner", "false", "2.0"),
+            ("p_space", "operator", "task_runner", "false", " 2"),
+            ("p_lead0", "operator", "task_runner", "false", "02"),
+            ("p_exp", "operator", "task_runner", "false", "2e0"),
+            ("p_tab", "operator", "task_runner", "false", "\t2\n"),
         ]]),
-    "template_eval_untrusted_template": lambda r: full(r) == sorted([
-        (t, o, rd, s, p, "trustabl.template_eval_untrusted_template", "high") for t, o, rd, s, p in [
-            ("u_model", "model_output", "tool", "false", "1"),
-            ("u_runconf", "run_conf", "task_runner", "false", "1"),
-            ("u_external", "external_content", "task_runner", "true", "1"),
-            ("u_tool", "tool_output", "harness", "false", "1"),
-            ("u_mixed", "mixed", "decorator", "false", "3"),
-            ("p_three", "mixed", "task_runner", "false", "3"),
+    "template_eval_untrusted_template": lambda r: untrusted(r) == sorted([
+        (t, o, rd, s, "trustabl.template_eval_untrusted_template", "high") for t, o, rd, s in [
+            ("u_model", "model_output", "tool", "false"),
+            ("u_runconf", "run_conf", "task_runner", "false"),
+            ("u_external", "external_content", "task_runner", "true"),
+            ("u_tool", "tool_output", "harness", "false"),
+            ("u_mixed", "mixed", "decorator", "false"),
+            ("p_three", "mixed", "task_runner", "false"),
         ]]),
 }
 
