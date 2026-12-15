@@ -6,10 +6,12 @@
 --   of a model or tool request), and the standard server.address and gen_ai.provider.name.
 -- Fires once per span whose trustabl.egress.tls_downgrade is retry_unverified: a request was
 --   retried with TLS verification turned off (the nanobot pattern, GHSA-mxwj-93g9-cc5r). Reports
---   the final posture (off, or not_tls when the caller marked a plain-HTTP fallback as a retry),
---   the host the request went to and the provider.
--- Limits: only hosts that call mark_egress_tls are seen. The helper detects a downgrade to off on
---   one span by itself; a switch to not_tls fires only when the caller passed retry_unverified.
+--   the weakest posture on the span (off or not_tls), the host the request went to and the
+--   provider.
+-- Limits: only hosts that call mark_egress_tls are seen. The helper sets retry_unverified by
+--   itself only when the span's posture so far is verified (full/custom_ca) and this call is off;
+--   otherwise only when the caller marks it. The span keeps no call history: once an unverified
+--   posture is recorded a later off is not a new downgrade, and a later not_tls is not detected.
 --   egress_tls_unverified (shadow until OTL-029 adds trustabl.egress.credential) reports the same
 --   spans and every other unverified one.
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at

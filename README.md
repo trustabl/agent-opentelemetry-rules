@@ -438,9 +438,11 @@ on the client span of a model or tool request). The two attributes are listed in
 - `egress_tls_retry_unverified`: a span has `trustabl.egress.tls_downgrade` of
   `retry_unverified`: a retry of the request dropped TLS verification. Wrong whatever the request
   carried. `maps_to_static: AGSRV-004` points at the scanner rule for the same bug in source code.
-  Limit: the helper detects a verified call followed by an `off` call on one span by itself; a
-  switch to `not_tls` (a different URL) fires only when the caller passes `retry_unverified`, and
-  a retry on a new client span is not joined to the first attempt.
+  Limit: the helper sets `retry_unverified` by itself only when the span's posture so far is
+  verified (`full` or `custom_ca`) and this call is `off`; otherwise only when the caller marks
+  it. The span keeps no call history, so once an unverified posture is recorded a later `off` is
+  not a new downgrade, and a later `not_tls` (a different URL) is not detected. A retry on a new
+  client span is not joined to the first attempt.
 - `egress_tls_unverified` (shadow): a span has `trustabl.egress.tls_verify` of `off` (certificate
   not checked) or `not_tls` (plain HTTP); `full` and `custom_ca` stay silent. Shadow because an
   unverified connection is clearly a finding only when a credential rode on it, and no label says

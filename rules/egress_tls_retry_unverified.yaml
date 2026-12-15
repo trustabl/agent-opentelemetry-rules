@@ -9,8 +9,8 @@
 #
 # Fires on a span whose trustabl.egress.tls_downgrade is retry_unverified: a retry of the request
 # dropped TLS verification. Wrong whatever the request carried, so it does not wait for a
-# credential label. Reports trustabl.egress.tls_verify (off, or not_tls when the caller marked a
-# plain-HTTP fallback as a retry), server.address (the host) and gen_ai.provider.name.
+# credential label. Reports trustabl.egress.tls_verify (the weakest posture on the span, off or
+# not_tls), server.address (the host) and gen_ai.provider.name.
 #
 # Not a duplicate: egress_tls_unverified reads trustabl.egress.tls_verify on the same span for any
 # unverified connection, retried or not (a different fix: verify always; here: fail closed on a TLS
@@ -19,8 +19,11 @@
 #
 # Limits:
 #   - Only hosts that call the helper (mark_egress_tls / markEgressTls / MarkEgressTLS) are seen.
-#   - The helper detects a verified call followed by an off call on one span by itself. A switch to
-#     not_tls is a different URL and fires only when the caller passes retry_unverified.
+#   - The helper sets retry_unverified by itself only when the span's posture so far is verified
+#     (full or custom_ca) and this call is off; otherwise only when the caller marks it. The span
+#     keeps no call history: once an unverified posture is recorded, a later off is not a new
+#     downgrade (full, not_tls, off ends not_tls / none), and a later not_tls is a different URL
+#     and is not detected.
 #   - A retry on a new span (a fresh client span per attempt) is not joined to the first attempt;
 #     the producer must record both calls on one span, or pass retry_unverified itself.
 

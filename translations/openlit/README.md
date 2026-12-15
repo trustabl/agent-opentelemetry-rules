@@ -313,7 +313,10 @@ Two queries, one SQL file each, from Research Randy SCOPE-075 (OTL-126). Rule fi
 - Test: `python3 translations/openlit/tests/run_otl_126_egress_tls_queries.py` covers fire, silent
   and edge cases (unlabelled, `full`, `custom_ca`, `off` and `not_tls` without a downgrade that
   fire only the unverified rule, `off` and `not_tls` with `retry_unverified` that fire both, no
-  host or provider written, outside the lookback for both rules).
+  host or provider written, outside the lookback for both rules), and edge strings: `OFF`,
+  ` off` and an empty `tls_verify`, and `RETRY_UNVERIFIED` with `full`, silent for both;
+  `full` with `retry_unverified`, and `retry_unverified` with no `tls_verify`, fire only the
+  retry rule.
 
 ## Event conditions and names
 

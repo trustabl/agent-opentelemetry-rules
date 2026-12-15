@@ -50,7 +50,8 @@ def tls(verify, downgrade="none", host="api.example.com", provider="openai"):
 # The nanobot pattern: a verified call failed, the retry turned verification off.
 span("d_fire", "s1", "chat gpt-4o", kind="Client",
      attrs=tls("off", "retry_unverified", host="api.openai.com"))                  # A fires, B fires
-# The caller said a plain-HTTP fallback was a retry of the same request (D3: not auto-detected).
+# The caller marked a plain-HTTP fallback as a retry (a later not_tls is a different URL and is
+# not detected by the helper; D3).
 span("d_plain_retry", "s2", "chat llama3", kind="Client",
      attrs=tls("not_tls", "retry_unverified", host="fallback.example.com",
                provider="ollama"))                                                  # A fires, B fires
@@ -71,9 +72,28 @@ span("d_old_retry", "s9", "chat gpt-4o", kind="Client",
      attrs=tls("off", "retry_unverified"), ago_s=3 * 86400)                         # both silent:
 span("d_old_plain", "s10", "chat llama3", kind="Client",
      attrs=tls("not_tls", provider="ollama"), ago_s=3 * 86400)                      # outside lookback
+# Edge strings: both queries compare exactly, as the evaluator does, so a value the SDK never
+# writes (wrong case, a stray space, empty) is not read as off or retry_unverified.
+span("d_upper_off", "s11", "chat gpt-4o", kind="Client",
+     attrs=tls("OFF", host="upper.example.com"))                                    # both silent
+span("d_space_off", "s12", "chat gpt-4o", kind="Client",
+     attrs=tls(" off", host="space.example.com"))                                   # both silent
+span("d_empty_verify", "s13", "chat gpt-4o", kind="Client",
+     attrs=tls("", host="empty.example.com"))                                       # both silent
+span("d_upper_downgrade", "s14", "chat gpt-4o", kind="Client",
+     attrs=tls("full", "RETRY_UNVERIFIED", host="upperdg.example.com"))             # both silent
+# Written by a producer other than the SDK (the SDK rejects a verified call marked
+# retry_unverified): A reads only tls_downgrade, B only tls_verify.
+span("d_full_retry", "s15", "chat gpt-4o", kind="Client",
+     attrs=tls("full", "retry_unverified", host="fullretry.example.com"))  # A fires, B silent
+span("d_retry_no_verify", "s16", "chat gpt-4o", kind="Client",
+     attrs={"trustabl.egress.tls_downgrade": "retry_unverified",
+            **client("noverify.example.com", "openai")})   # A fires, B silent:
+#   no tls_verify written, so A's tls_verify comes back empty
 
 CASES = {
-    "egress_tls_retry_unverified": ("TraceId", {"d_fire", "d_plain_retry"}),
+    "egress_tls_retry_unverified": ("TraceId", {"d_fire", "d_plain_retry", "d_full_retry",
+                                                "d_retry_no_verify"}),
     "egress_tls_unverified": ("TraceId", {"d_fire", "d_plain_retry", "d_none_off", "d_plain",
                                           "d_off_no_host"}),
 }
@@ -96,6 +116,8 @@ EXACT = {
         (t, s, n, v, h, p, "trustabl.egress_tls_retry_unverified", "high") for t, s, n, v, h, p in [
             ("d_fire", "s1", "chat gpt-4o", "off", "api.openai.com", "openai"),
             ("d_plain_retry", "s2", "chat llama3", "not_tls", "fallback.example.com", "ollama"),
+            ("d_full_retry", "s15", "chat gpt-4o", "full", "fullretry.example.com", "openai"),
+            ("d_retry_no_verify", "s16", "chat gpt-4o", "", "noverify.example.com", "openai"),
         ]]),
     "egress_tls_unverified": lambda r: full(r) == sorted([
         (t, s, n, v, h, p, "trustabl.egress_tls_unverified", "medium") for t, s, n, v, h, p in [

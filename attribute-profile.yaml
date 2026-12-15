@@ -237,10 +237,12 @@ payload_layer_2_process_and_authority:
 
     # Egress TLS posture (OTL-126, labels profile 1.4.0). Written by mark_egress_tls /
     # markEgressTls / MarkEgressTLS on the client span of a model or tool request. Repeat calls on
-    # one span keep the weakest posture (full > custom_ca > off > not_tls); a verified call
-    # followed by an off call sets tls_downgrade to retry_unverified, which never goes back to
-    # none on one span. A later not_tls is not detected (a different URL); the caller passes
-    # retry_unverified itself. Enums only: no host, URL or certificate data.
+    # one span keep the weakest posture (full > custom_ca > off > not_tls). tls_downgrade becomes
+    # retry_unverified when the span's posture so far is verified (full/custom_ca) and this call
+    # is off, or when the caller marks it, and never goes back to none on one span. The span keeps
+    # no call history: once an unverified posture is recorded a later off is not a new downgrade
+    # (full, not_tls, off ends not_tls / none), and a later not_tls (a different URL) is not
+    # detected. Enums only: no host, URL or certificate data.
     - name: trustabl.egress.tls_verify
       on_span: the client span of a model or tool request
       type: enum
