@@ -1,0 +1,46 @@
+# trustabl.egress_tls_retry_unverified
+#
+# Research rule (Research Randy SCOPE-075, OTL-126). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Source: nanobot GHSA-mxwj-93g9-cc5r (the client caught a certificate
+# verification error and retried the same request with verification turned off, then sent its API
+# key to whoever answered). Reads the trustabl.egress.tls_downgrade span attribute from the labels
+# SDK (agent-reliability-otel-labels, profile 1.4.0): mark_egress_tls writes it on the client span
+# of a model or tool request.
+#
+# Fires on a span whose trustabl.egress.tls_downgrade is retry_unverified: a retry of the request
+# dropped TLS verification. Wrong whatever the request carried, so it does not wait for a
+# credential label. Reports trustabl.egress.tls_verify (off, or not_tls when the caller marked a
+# plain-HTTP fallback as a retry), server.address (the host) and gen_ai.provider.name.
+#
+# Not a duplicate: egress_tls_unverified reads trustabl.egress.tls_verify on the same span for any
+# unverified connection, retried or not (a different fix: verify always; here: fail closed on a TLS
+# error). A downgraded span fires both. maps_to_static points at the scanner rule for the same bug
+# in source code (agent-reliability-rules agent_server/tls_retry.yaml).
+#
+# Limits:
+#   - Only hosts that call the helper (mark_egress_tls / markEgressTls / MarkEgressTLS) are seen.
+#   - The helper detects a verified call followed by an off call on one span by itself. A switch to
+#     not_tls is a different URL and fires only when the caller passes retry_unverified.
+#   - A retry on a new span (a fresh client span per attempt) is not joined to the first attempt;
+#     the producer must record both calls on one span, or pass retry_unverified itself.
+
+id: trustabl.egress_tls_retry_unverified
+title: A client retried a request with TLS verification turned off
+severity: high
+fix_class: egress.fail_closed_on_tls_error
+
+# Optional cross-reference: the static-analysis rule this runtime signal corresponds to.
+maps_to_static: AGSRV-004
+
+when:
+  span: any
+  condition:
+    field: trustabl.egress.tls_downgrade
+    eq: retry_unverified
+
+evidence:
+  - trustabl.egress.tls_verify
+  - server.address
+  - gen_ai.provider.name
+
+shadow: false

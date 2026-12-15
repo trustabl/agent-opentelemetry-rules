@@ -558,6 +558,9 @@ authored:
   # OTL-125 (Research Randy SCOPE-074; template_eval span attributes, labels profile 1.4.0)
   - trustabl.template_eval_second_pass        # rules/template_eval_second_pass.yaml
   - trustabl.template_eval_untrusted_template  # rules/template_eval_untrusted_template.yaml  (shadow: true)
+  # OTL-126 (Research Randy SCOPE-075; egress TLS span attributes, labels profile 1.4.0)
+  - trustabl.egress_tls_retry_unverified      # rules/egress_tls_retry_unverified.yaml
+  - trustabl.egress_tls_unverified            # rules/egress_tls_unverified.yaml  (shadow: true)
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)

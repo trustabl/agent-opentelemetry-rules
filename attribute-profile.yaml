@@ -235,6 +235,27 @@ payload_layer_2_process_and_authority:
       type: boolean
       purpose: The template context could reach secret-bearing objects (connections, variables, environment).
 
+    # Egress TLS posture (OTL-126, labels profile 1.4.0). Written by mark_egress_tls /
+    # markEgressTls / MarkEgressTLS on the client span of a model or tool request. Repeat calls on
+    # one span keep the weakest posture (full > custom_ca > off > not_tls); a verified call
+    # followed by an off call sets tls_downgrade to retry_unverified, which never goes back to
+    # none on one span. A later not_tls is not detected (a different URL); the caller passes
+    # retry_unverified itself. Enums only: no host, URL or certificate data.
+    - name: trustabl.egress.tls_verify
+      on_span: the client span of a model or tool request
+      type: enum
+      enum: [full, custom_ca, off, not_tls]
+      purpose: >
+        Whether the connection that carried the request had its certificate checked: full
+        (certificate and hostname), custom_ca (against a custom CA bundle), off (not checked),
+        not_tls (plain HTTP).
+
+    - name: trustabl.egress.tls_downgrade
+      on_span: the client span of a model or tool request
+      type: enum
+      enum: [none, retry_unverified]
+      purpose: retry_unverified when a retry of the request dropped TLS verification.
+
   events:
     - name: trustabl.policy.binding
       on_span: invoke_agent, sandbox root
@@ -790,7 +811,8 @@ stop_everywhere:
 # Names from standard OpenTelemetry and from OpenLIT (research rules, 2026-12-07)
 # ============================================================
 # Read by rules/guard_evaluation_error.yaml and rules/nested_root_invocation.yaml, and (the two
-# gen_ai.usage.cost names) rules/cost_currency_inconsistent.yaml. None of these is
+# gen_ai.usage.cost names) rules/cost_currency_inconsistent.yaml, and (server.address)
+# rules/egress_tls_retry_unverified.yaml and rules/egress_tls_unverified.yaml. None of these is
 # a trustabl.* label: the standard names are used as the OpenTelemetry GenAI conventions define
 # them, and the guard.* names are used as OpenLIT emits them. Nothing here is added to the labels
 # spec.
@@ -815,6 +837,12 @@ otel_standard_and_openlit_names:
       on_span: resource attribute
       type: string
       purpose: Process identity. Two spans with the same value are read as the same process.
+    - name: server.address
+      on_span: client spans
+      type: string
+      purpose: >
+        The host the request went to. Evidence for egress_tls_retry_unverified and
+        egress_tls_unverified.
   openlit_specific:
     - name: guard.evaluation
       kind: span event

@@ -123,6 +123,8 @@ ENUM_FOR = {
     "trustabl.render.renderer_privilege": "render_renderer_privilege",
     "trustabl.template_eval.input_origin": "template_eval_input_origin",
     "trustabl.template_eval.renderer": "template_eval_renderer",
+    "trustabl.egress.tls_verify": "egress_tls_verify",
+    "trustabl.egress.tls_downgrade": "egress_tls_downgrade",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
