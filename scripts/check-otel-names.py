@@ -121,6 +121,8 @@ ENUM_FOR = {
     "trustabl.render.mode": "render_mode",
     "trustabl.render.link_scheme": "render_link_scheme",
     "trustabl.render.renderer_privilege": "render_renderer_privilege",
+    "trustabl.template_eval.input_origin": "template_eval_input_origin",
+    "trustabl.template_eval.renderer": "template_eval_renderer",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):

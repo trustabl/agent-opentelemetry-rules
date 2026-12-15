@@ -205,6 +205,36 @@ payload_layer_2_process_and_authority:
       enum: [final_answer, max_steps, policy_stop, error]
       purpose: Why the run ended.
 
+    # Template evaluation (OTL-125, labels profile 1.4.0). Written by mark_template_eval /
+    # markTemplateEval / MarkTemplateEval on the span of the task or tool that rendered a template
+    # field. Repeat calls on one span merge: differing origins become mixed, passes keep the
+    # highest, context_secrets is true if any call said true, renderer comes from the call that
+    # ran the most passes. Not trustabl.template.id, which names the Parameterized Template an
+    # agent was bound from. Never carries the template or its values.
+    - name: trustabl.template_eval.input_origin
+      on_span: the task or tool span that rendered the template field
+      type: enum
+      enum: [operator, run_conf, external_content, model_output, tool_output, mixed]
+      purpose: Where the template TEXT came from, not the values it inserts.
+
+    - name: trustabl.template_eval.render_passes
+      on_span: the task or tool span that rendered the template field
+      type: integer (>= 1)
+      purpose: >
+        Total template-engine passes applied to the field. 1 is normal; 2 or more means values
+        already filled in were evaluated again. Stored as text in OpenLIT's SpanAttributes map.
+
+    - name: trustabl.template_eval.renderer
+      on_span: the task or tool span that rendered the template field
+      type: enum
+      enum: [task_runner, decorator, harness, tool]
+      purpose: Which component ran the template engine.
+
+    - name: trustabl.template_eval.context_secrets
+      on_span: the task or tool span that rendered the template field
+      type: boolean
+      purpose: The template context could reach secret-bearing objects (connections, variables, environment).
+
   events:
     - name: trustabl.policy.binding
       on_span: invoke_agent, sandbox root

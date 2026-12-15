@@ -555,6 +555,9 @@ authored:
   # OTL-124 (Research Randy SCOPE-073; trustabl.render event, labels profile 1.4.0)
   - trustabl.agent_output_raw_html           # rules/agent_output_raw_html.yaml
   - trustabl.agent_link_unchecked_scheme     # rules/agent_link_unchecked_scheme.yaml
+  # OTL-125 (Research Randy SCOPE-074; template_eval span attributes, labels profile 1.4.0)
+  - trustabl.template_eval_second_pass        # rules/template_eval_second_pass.yaml
+  - trustabl.template_eval_untrusted_template  # rules/template_eval_untrusted_template.yaml  (shadow: true)
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)
@@ -579,3 +582,15 @@ otel_a_additions:
           field: trustabl.tool.side_effect
           in: [write, irreversible]
           later_start_than_first: true
+
+# ============================================================
+# OTL-125 addition (rules/template_eval_second_pass.yaml)
+# ============================================================
+# Additive: nothing above changes. field with gt, lt and lte are documented above; gte is the same
+# comparison, inclusive.
+otl_125_additions:
+  when.condition.field with gte:
+    type: number or parameter name
+    description: >
+      True when the field's value is a number greater than or equal to the value. A missing or
+      non-numeric value is false. Used by template_eval_second_pass (render_passes >= 2).
