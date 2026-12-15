@@ -27,7 +27,7 @@
 #     reports one row per event.
 
 id: trustabl.agent_link_unchecked_scheme
-title: An agent-reported link was shown without a scheme check
+title: A link in displayed output was made clickable without a scheme check
 severity: high
 fix_class: render.allowlist_link_scheme
 
