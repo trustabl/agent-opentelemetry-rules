@@ -561,6 +561,8 @@ authored:
   # OTL-126 (Research Randy SCOPE-075; egress TLS span attributes, labels profile 1.4.0)
   - trustabl.egress_tls_retry_unverified      # rules/egress_tls_retry_unverified.yaml
   - trustabl.egress_tls_unverified            # rules/egress_tls_unverified.yaml  (shadow: true)
+  # OTL-122 (Research Randy RTP-132; obligation protection and path span attributes, labels profile 1.4.0)
+  - trustabl.obligation_skipped_on_substitute_path  # rules/obligation_skipped_on_substitute_path.yaml
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)

@@ -597,6 +597,22 @@ feature_labels_b:
     - {name: trustabl.obligation.blocking, type: boolean, purpose: Currently gating.}
     - {name: trustabl.obligation.evidence_hash, type: string (sha256 hex), purpose: Proof of discharge.}
 
+# OTL-122: extends the obligation keys of feature_labels_b; written on the effect span only.
+# Not from the collection (feature_labels_b's names all are), so a section of its own. Written by
+# mark_obligation / markObligation / MarkObligation (labels profile 1.4.0) on the span of the
+# side-effecting tool call, or a child of it, with trustabl.obligation.status as it stands at that
+# moment. Read by rules/obligation_skipped_on_substitute_path.yaml.
+obligation_path:
+  obligations:
+    - name: trustabl.obligation.protection
+      type: enum
+      enum: [scan, authorization, backup, other]
+      purpose: The safeguard the duty requires before its effect (OTL-122).
+    - name: trustabl.obligation.path
+      type: enum
+      enum: [planned, substitute, unknown]
+      purpose: Was the effect reached on the workflow's own route or another after a failure (OTL-122)?
+
 # ============================================================
 # Feature labels, batch A: Graduated Containment, Sandbox Policy Assurance, Contract-Drift
 # Alerts, Fleet Watch

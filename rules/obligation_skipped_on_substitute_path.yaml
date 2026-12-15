@@ -1,0 +1,50 @@
+# trustabl.obligation_skipped_on_substitute_path
+#
+# Research rule (Research Randy RTP-132, OTL-122). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Source: arXiv 2611.33605, "The Detour Is the Danger: Workflow Security
+# Downgrades in LLM Agent Recovery" (a step fails, the agent reaches the same effect another way,
+# and the safeguard that step enforced is skipped). Reads the trustabl.obligation.path and
+# trustabl.obligation.protection span attributes from the labels SDK (agent-reliability-otel-labels,
+# profile 1.4.0) with the existing obligation lifecycle: mark_obligation writes them on the span of
+# the side-effecting tool call, or a child of it.
+#
+# Fires on a span whose trustabl.obligation.path is substitute (the effect was reached by another
+# route after a failure) and whose trustabl.obligation.status is pending or timed_out (its
+# protection was not met). planned and unknown paths, and fulfilled, stay silent. Reports
+# trustabl.obligation.protection, trustabl.obligation.id, trustabl.obligation.trigger and
+# gen_ai.tool.name.
+#
+# Not a duplicate: obligation_blocking_open reads blocking duties on any path; this reads the path.
+#
+# No window: producers write path only on the effect span, with the status at that moment, so each
+# span is read on its own.
+#
+# Limits:
+#   - Only producers that write path are seen, and they write it only on the effect span (D7):
+#     lifecycle spans written when the duty arose carry no path.
+#   - A protection met later does not clear the finding, by design: the effect already happened
+#     without it.
+#   - gen_ai.tool.name is present only when the obligation is written on the tool span itself, not
+#     on a child of it.
+
+id: trustabl.obligation_skipped_on_substitute_path
+title: The agent reached an effect by another route while its required protection was unmet
+severity: high
+fix_class: obligation.enforce_at_execution
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.obligation.path
+        eq: substitute
+      - field: trustabl.obligation.status
+        in: [pending, timed_out]
+
+evidence:
+  - trustabl.obligation.protection
+  - trustabl.obligation.id
+  - trustabl.obligation.trigger
+  - gen_ai.tool.name
+
+shadow: false
