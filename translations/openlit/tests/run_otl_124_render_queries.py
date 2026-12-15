@@ -62,6 +62,10 @@ span("r_sanitized", "s1", "chat_turn",
 span("r_text", "s1", "chat_turn", events=[render("chat_final", "model_output", "text")])  # silent
 span("r_wrong_event", "s1", "chat_turn",
      events=[("other.event", {"trustabl.render.mode": "raw_html"})])             # silent: wrong name
+span("r_split", "s1", "chat_turn",
+     events=[("other.event", {"trustabl.render.mode": "raw_html"}),
+             render("chat_final", "model_output", "text")])                      # silent: name and
+#   raw_html are on different events; the query must tie both to the same event
 span("r_old", "s1", "chat_turn", events=[render("chat_final", "model_output", "raw_html")],
      ago_s=3 * 86400)                                                             # silent: outside lookback
 
@@ -84,8 +88,8 @@ EXACT = {
     "agent_output_raw_html": lambda r: sorted(
         (x["TraceId"], x["surface"], x["renderer_privilege"]) for x in r) ==
     sorted([("r_fire", "chat_final", "node_integration"), ("r_stream_then_final", "chat_final", "")]),
-    "agent_link_unchecked_scheme": lambda r: sorted((x["TraceId"], x["origin"]) for x in r) ==
-    [("l_chat_link", "model_output"), ("l_fire", "agent_reported")],
+    "agent_link_unchecked_scheme": lambda r: sorted((x["TraceId"], x["surface"], x["origin"]) for x in r) ==
+    [("l_chat_link", "chat_final", "model_output"), ("l_fire", "status_link", "agent_reported")],
 }
 
 

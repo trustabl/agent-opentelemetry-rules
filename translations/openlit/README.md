@@ -264,8 +264,9 @@ profile 1.4.0).
 - `agent_link_unchecked_scheme` matches `trustabl.render.link_scheme = unchecked` on any surface;
   `allowlisted`, `none` and an absent value stay silent.
 - Test: `python3 translations/openlit/tests/run_otl_124_render_queries.py` covers fire, silent and
-  edge cases (`sanitized_html`, `text`, a wrong event name, outside the lookback, `status_link` with
-  `allowlisted`, links shown inert).
+  edge cases (`sanitized_html`, `text`, a wrong event name, `raw_html` on an unrelated event next
+  to a harmless `trustabl.render` one, outside the lookback, `status_link` with `allowlisted`, links
+  shown inert).
 
 ## Event conditions and names
 

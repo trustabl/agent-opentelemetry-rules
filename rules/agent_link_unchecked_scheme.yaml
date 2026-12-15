@@ -40,6 +40,7 @@ when:
         trustabl.render.link_scheme: unchecked
 
 evidence:
+  - trustabl.render.surface
   - trustabl.render.origin
   - trustabl.render.renderer_privilege
 

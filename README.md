@@ -96,10 +96,11 @@ Attribute and event names follow the labels spec (`spec/keys.json` in
 is `trustabl.contract_id` and `trustabl.contract_hash`: the spec reserves both as **resource**
 attributes that the deployment sets through `OTEL_RESOURCE_ATTRIBUTES`; the SDK does not write
 them. `trustabl.constraint.decision`, `.kind` and `.reason_code` are in the spec (profile
-1.2.0): the SDK writes them on `execute_tool` with `MarkConstraint`, copied from the OWASP ACS
-Guardian's answer. `trustabl.contract.version` and the other `trustabl.constraint.*` names
-(`binding_id`, `sha256`, `data_class`) are not in the spec and are allowlisted in
-`scripts/otel-names-allowlist.txt` until the tech leads decide them. Event
+1.2.0) and `trustabl.constraint.data_class` since profile 1.3.0: the SDK writes them on
+`execute_tool` with `MarkConstraint`, copied from the OWASP ACS Guardian's answer.
+`trustabl.contract.version` and the other `trustabl.constraint.*` names (`binding_id`,
+`sha256`) are not in the spec and are allowlisted in `scripts/otel-names-allowlist.txt` until
+the tech leads decide them. Event
 conditions (`absent_binding_type`, `absent_event`, `value_drift` per key) are defined in
 `rule-ir-schema.yaml`.
 
@@ -378,7 +379,8 @@ attributes are listed in `attribute-profile.yaml`; the rules use the existing `h
   nothing.
 - `agent_link_unchecked_scheme`: a span has a `trustabl.render` event with
   `trustabl.render.link_scheme = unchecked`, on any surface. `allowlisted` and `none` (links shown
-  inert) stay silent. Limit: as above, and an event without `link_scheme` (unknown) is not seen.
+  inert) stay silent. Reports surface, origin and renderer privilege. Limit: as above, and an
+  event without `link_scheme` (unknown) is not seen.
 
 OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_124_render_queries.py`, with
 fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or a
