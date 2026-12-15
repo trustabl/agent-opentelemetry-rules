@@ -137,7 +137,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries and the two OTL-126 egress TLS queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries and the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`) were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -317,6 +317,30 @@ Two queries, one SQL file each, from Research Randy SCOPE-075 (OTL-126). Rule fi
   ` off` and an empty `tls_verify`, and `RETRY_UNVERIFIED` with `full`, silent for both;
   `full` with `retry_unverified`, and `retry_unverified` with no `tls_verify`, fire only the
   retry rule.
+
+## OTL-122 query (protections on a substitute path)
+
+One query from Research Randy RTP-132 (OTL-122). The rule file is in
+[`../../rules/`](../../rules/). It reads the obligation span attributes from `SpanAttributes`
+(labels profile 1.4.0).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `obligation_skipped_on_substitute_path` | [`obligation_skipped_on_substitute_path.sql`](obligation_skipped_on_substitute_path.sql) | no |
+
+- Returns one row per matching span with its `protection`, `obligation_id`, `trigger` and
+  `tool_name`, the rule's evidence. A missing protection, trigger or `gen_ai.tool.name` comes back
+  empty.
+- Matches `trustabl.obligation.path` = `substitute` and `trustabl.obligation.status` in `pending`
+  or `timed_out`. Each span is read on its own (no latest-status grouping, unlike
+  `obligation_blocking_open`): producers write `path` only on the effect span.
+- Test: `python3 translations/openlit/tests/run_otl_122_obligation_path_queries.py` covers fire,
+  silent and edge cases (`pending` and `timed_out` on a substitute path, every protection value
+  and none, written on a child span with no tool name, a later span saying `fulfilled` that does
+  not clear the finding; silent for `fulfilled` after an earlier `pending` span with no path,
+  `planned` and `unknown` paths, no path, no status, unlabelled, outside the lookback), and edge
+  strings: `SUBSTITUTE`, ` substitute` and an empty path, `PENDING`, `timed_out ` and an empty
+  status, all silent.
 
 ## Event conditions and names
 

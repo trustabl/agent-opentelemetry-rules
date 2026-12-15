@@ -129,6 +129,7 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `template_eval_untrusted_template` | shadow; works once the host calls `mark_template_eval` (labels profile 1.4.0) | yes |
 | `egress_tls_retry_unverified` | works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
 | `egress_tls_unverified` | shadow; works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
+| `obligation_skipped_on_substitute_path` | works once a producer calls `mark_obligation` with `path` on the effect span (labels profile 1.4.0); no producer does yet | yes |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -459,6 +460,38 @@ OTL-029's final placement.
 OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_126_egress_tls_queries.py`,
 with fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or
 a real SDK trace.
+
+## OTL-122: protections on a substitute path
+
+One rule from Research Randy RTP-132 (OTL-122). It reads two span attributes that the labels SDK
+writes from profile 1.4.0 with the existing obligation lifecycle (`mark_obligation` /
+`markObligation` / `MarkObligation`, on the span of the side-effecting tool call or a child of it):
+`trustabl.obligation.protection` (the safeguard the duty requires before its effect) and
+`trustabl.obligation.path` (`planned`, `substitute` or `unknown`). Both are listed in
+`attribute-profile.yaml`, in their own `obligation_path` section; the rule uses `all` of `field`
+with `eq` and `in`. It reports `trustabl.obligation.protection`, `trustabl.obligation.id`,
+`trustabl.obligation.trigger` and `gen_ai.tool.name`.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `obligation_skipped_on_substitute_path` | high | arXiv 2611.33605 | no |
+
+- `obligation_skipped_on_substitute_path`: a span has `trustabl.obligation.path` of `substitute`
+  (the effect was reached by another route after a failure) and `trustabl.obligation.status` of
+  `pending` or `timed_out` (its protection was not met). `planned` and `unknown` paths, and
+  `fulfilled`, stay silent. No window: producers write `path` only on the effect span, with the
+  status at that moment. Limits: only producers that write `path` are seen, and only on the effect
+  span; a protection met later does not clear the finding, by design (the effect already happened
+  without it); `gen_ai.tool.name` is there only when the obligation is written on the tool span
+  itself, not on a child of it.
+
+Not a duplicate: `obligation_blocking_open` reads blocking duties on any path; this rule reads the
+path. No producer writes `path` yet (the Console gateway or the agent framework's tool wrapper is
+the likely one), so until then the rule sees only workflows instrumented by hand.
+
+An OpenLIT query and a chdb runner
+(`translations/openlit/tests/run_otl_122_obligation_path_queries.py`, with fire, silent and edge
+cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
 
 ## OTEL-A: write after the budget said stop
 
