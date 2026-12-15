@@ -125,6 +125,8 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `denied_then_answered` | decision written by the SDK, `exit_reason` by `mark_run_end`; `trustabl.constraint.data_class` is not written | no |
 | `agent_output_raw_html` | works once the host calls `mark_render` (labels profile 1.4.0) | yes |
 | `agent_link_unchecked_scheme` | works once the host calls `mark_render` with `link_scheme` (labels profile 1.4.0) | yes |
+| `template_eval_second_pass` | works once the host calls `mark_template_eval` and writes the field's total passes (labels profile 1.4.0) | yes |
+| `template_eval_untrusted_template` | shadow; works once the host calls `mark_template_eval` (labels profile 1.4.0) | yes |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -385,6 +387,38 @@ attributes are listed in `attribute-profile.yaml`; the rules use the existing `h
 OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_124_render_queries.py`, with
 fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or a
 real SDK trace.
+
+## OTL-125: template evaluation
+
+Two rules from Research Randy SCOPE-074 (OTL-125). Both read the `template_eval` span attributes
+that the labels SDK writes from profile 1.4.0 (`mark_template_eval` / `markTemplateEval` /
+`MarkTemplateEval`, on the span of the task or tool that rendered a template field). The four
+attributes are listed in `attribute-profile.yaml`; the rules use `field` with `gte` and `in`.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `template_eval_second_pass` | high | CVE-2026-120353 / Airflow PR #76244 | no |
+| `template_eval_untrusted_template` | high | CVE-2026-120353 / Airflow PR #76244 | yes |
+
+- `template_eval_second_pass`: a span has `trustabl.template_eval.render_passes` of 2 or more:
+  values already filled in were evaluated again as a template. Reports origin, renderer, whether
+  secrets were reachable and the pass count. Limit: only hosts that call the helper are seen, and
+  producers must write the field's total passes (a component re-rendering a rendered field writes
+  the earlier count + 1); one pass per component hides the second pass.
+- `template_eval_untrusted_template` (shadow): a span has `trustabl.template_eval.input_origin`
+  of `run_conf`, `external_content`, `model_output`, `tool_output` or `mixed`: text from outside
+  the template's author was evaluated as a template. `operator` stays silent. `input_origin` is
+  where the template text came from, not the values it inserts. Reports origin, renderer and
+  whether secrets were reachable. Shadow because a component rendering text another component
+  built at run time cannot tell it from a constant template and writes `mixed`. Limit: a merged
+  span reports `mixed`, so a finding cannot say which field was outside text.
+
+A span with both defects fires both rules (two fixes). Neither reads `trustabl.template.id`, which
+names the Parameterized Template an agent was bound from.
+
+OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_125_template_eval_queries.py`,
+with fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or
+a real SDK trace.
 
 ## OTEL-A: write after the budget said stop
 
