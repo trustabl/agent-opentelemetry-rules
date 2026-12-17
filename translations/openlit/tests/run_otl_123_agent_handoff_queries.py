@@ -36,6 +36,7 @@ def m(d):
 def span(trace, sid, name, parent="", kind="Internal", attrs=None, ago_s=60):
     rows.append((trace, sid, parent, name, kind, {"service.name": "svc"}, attrs or {}, ago_s))
 
+
 def handoff(medium, mapper=None, guard=None, handoff_id=None, agent="researcher", model="llama-3.1-8b"):
     a = {"trustabl.agent_handoff.medium": medium, "gen_ai.agent.name": agent, "gen_ai.request.model": model}
     if mapper is not None:

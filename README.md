@@ -135,7 +135,6 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `trace_context_hop_not_joined` | shadow; OpenLIT query only (the evaluator cannot walk descendants or read links yet) | yes |
 | `agent_handoff_latent_unguarded` | shadow; works once the receiving host calls `mark_agent_handoff` (labels profile 1.4.0); no producer does yet | yes |
 
-
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
 
@@ -574,7 +573,7 @@ with `in` and `eq`. It reports `trustabl.agent_handoff.medium`, `trustabl.agent_
   unlabelled spans stay silent. Fix class `agent_handoff.text_or_target_guard`: hand off as text,
   or guard the receiver. Limits: only hosts that call the helper are seen; repeat calls on one
   span keep the riskiest, so a finding cannot say how many handoffs were unguarded; on a span
-  whose attributes cannot be read, the last call wins.
+  whose attributes cannot be read, the last non-text call wins and a `text` call writes nothing.
 
 Not a duplicate: `handoff_unbound` asks whether the receiving agent carries a policy binding; this
 rule asks how its context arrived. Both can fire on one span, with different fixes.
@@ -586,7 +585,6 @@ guard, and a reviewed true positive from a shadow run on a real producer's trace
 An OpenLIT query and a chdb runner
 (`translations/openlit/tests/run_otl_123_agent_handoff_queries.py`, with fire, silent and edge
 cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
-
 
 ## OTEL-A: write after the budget said stop
 

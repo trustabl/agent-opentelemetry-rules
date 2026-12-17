@@ -35,7 +35,8 @@
 #     are seen; no Trustabl-shipped producer exists yet.
 #   - Repeat calls on one span keep the riskiest, so a finding cannot say how many handoffs into
 #     the span were unguarded.
-#   - On a span whose attributes cannot be read, the last call wins.
+#   - On a span whose attributes cannot be read, the last non-text call wins; a text call
+#     writes nothing there.
 
 id: trustabl.agent_handoff_latent_unguarded
 title: An agent took handed-over context as model state, not text, with no check on the receiving side

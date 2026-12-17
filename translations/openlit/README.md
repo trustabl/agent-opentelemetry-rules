@@ -400,7 +400,6 @@ One query from Research Randy RTP-133 (OTL-123). The rule file is in
   `target_guard`, outside the lookback), and edge strings: `NONE`, ` none` and an empty guard,
   and `KV_CACHE`, all silent.
 
-
 ## Event conditions and names
 
 - The binding conditions (`absent_binding_type`, `absent_event`, and `value_drift` with `event`
