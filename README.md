@@ -515,8 +515,8 @@ not a label: it is read from the trace.
 
 | Rule | Severity | Source | Shadow |
 |------|----------|--------|--------|
-| `trace_context_in_tool_arguments` | medium | strands-agents/harness-sdk #6598 | no |
-| `trace_context_not_sent` | low | traceloop/openllmetry #4809 | yes |
+| `trace_context_in_tool_arguments` | medium | strands-agents/harness-sdk#6598 | no |
+| `trace_context_not_sent` | low | traceloop/openllmetry#4809 | yes |
 | `trace_context_hop_not_joined` | low | Workato OpenTelemetry docs | yes |
 
 - `trace_context_in_tool_arguments`: a span has `trustabl.trace_context.carrier` of
