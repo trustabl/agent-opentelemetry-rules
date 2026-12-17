@@ -563,6 +563,10 @@ authored:
   - trustabl.egress_tls_unverified            # rules/egress_tls_unverified.yaml  (shadow: true)
   # OTL-122 (Research Randy RTP-132; obligation protection and path span attributes, labels profile 1.4.0)
   - trustabl.obligation_skipped_on_substitute_path  # rules/obligation_skipped_on_substitute_path.yaml
+  # OTL-121 (Research Randy; trace_context span attributes, labels profile 1.4.0)
+  - trustabl.trace_context_in_tool_arguments   # rules/trace_context_in_tool_arguments.yaml
+  - trustabl.trace_context_not_sent            # rules/trace_context_not_sent.yaml  (shadow: true)
+  - trustabl.trace_context_hop_not_joined      # rules/trace_context_hop_not_joined.yaml  (shadow: true)
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)
@@ -601,3 +605,28 @@ otl_125_additions:
       True when the field's value is a number greater than or equal to the value. A missing or
       non-numeric value is false. Used by retry_storm (trustabl.tool.attempt >= 4) and
       template_eval_second_pass (render_passes >= 2).
+
+# ============================================================
+# OTL-121 addition (rules/trace_context_hop_not_joined.yaml)
+# ============================================================
+# Additive: nothing above changes. The condition vocabulary is open (when.condition, lines 86-97):
+# a shape with no translation yet "simply isn't translatable" until a pack adds support for it.
+# has_ancestor is the precedent for a parent-chain shape that only the OpenLIT SQL translates, and
+# stable_gt: settle_s the precedent for naming a parameter instead of repeating the number.
+otl_121_additions:
+  when.condition.no_descendant:
+    type: object (other_resource_attribute, count_links, settle_s)
+    description: >
+      True when no span of the same trace below this one (its children, their children, and so on)
+      carries the resource attribute named by other_resource_attribute with a non-empty value
+      different from this span's. With count_links true, it is also false when a span in another
+      service (a different, non-empty value of that resource attribute) links to this span; a link
+      names a trace and a span, so both must match. The span is judged once it is settle_s old,
+      counted from its end, not its start, so late spans of the hop can arrive. settle_s names a
+      parameter of the rule.
+    example:
+      no_descendant:
+        other_resource_attribute: service.name
+        count_links: true
+        settle_s: settle_s
+    used_by: trace_context_hop_not_joined

@@ -1,0 +1,67 @@
+# trustabl.trace_context_hop_not_joined
+#
+# Research rule (Research Randy, OTL-121). DATA, not code. Shape in ../rule-ir-schema.yaml.
+# Source: Workato's OpenTelemetry docs ("Workato reads the X-Workato-Customer-Traceparent header,
+# not the standard traceparent header"): a standard traceparent is ignored there, and only its
+# vendor header joins. Reads the trustabl.trace_context.carrier span attribute from the labels SDK
+# (agent-reliability-otel-labels, profile 1.4.0): mark_trace_context writes it on the caller's
+# client span for a call to an MCP server, integration platform or gateway. Also reads the
+# resource attribute service.name, the parent chain and span links.
+#
+# Fires on a span whose trustabl.trace_context.carrier is mcp_meta, http_header or vendor_header
+# (trace context was sent) when nothing in another service continued or linked the trace.
+# Reports trustabl.trace_context.hop, trustabl.trace_context.carrier, mcp.method.name and
+# server.address.
+#
+# What "joined" means: the trace continued past the caller in another service. Either a span below
+# this one in the same trace (its children, their children, and so on) carries a non-empty
+# service.name different from this span's; a pass-through gateway with no span of its own still
+# counts when the upstream reports. Or a span in another service links to this span: a hop that
+# starts its own trace and links to the client span also counts as joined (the OTel MCP
+# conventions say a server SHOULD link the ambient context).
+#
+# Shadow: a missing descendant can also mean the hop exports to another backend, was sampled out,
+# or arrived after settle_s.
+#
+# Not a duplicate: trace_context_in_tool_arguments and trace_context_not_sent cover tool_arguments
+# and none, and this rule excludes both, so the three never fire together.
+#
+# Limits:
+#   - A hop that runs in-process, or under the caller's own service.name (a stdio server that
+#     inherits OTEL_SERVICE_NAME), is reported as not joined. A deployment can switch
+#     other_resource_attribute to service.instance.id.
+#   - Only callers that call the helper (mark_trace_context / markTraceContext /
+#     MarkTraceContext) are seen.
+#
+# Promotion needs the evaluator predicate for no_descendant (it cannot walk descendants or read
+# links yet) and a signal that the hop reports to this store, for example the same server.address
+# joining at least once in the window.
+
+id: trustabl.trace_context_hop_not_joined
+title: Trace context was sent to a hop, but nothing in another service continued or linked the trace
+severity: low
+fix_class: trace_context.match_hop_carrier
+
+params:
+  settle_s:
+    default: 300
+    description: Seconds after the client span ends before it is judged, so late hop spans can arrive.
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.trace_context.carrier
+        in: [mcp_meta, http_header, vendor_header]
+      - no_descendant:
+          other_resource_attribute: service.name
+          count_links: true
+          settle_s: settle_s
+
+evidence:
+  - trustabl.trace_context.hop
+  - trustabl.trace_context.carrier
+  - mcp.method.name
+  - server.address
+
+shadow: true   # a missing descendant has benign readings (see header)

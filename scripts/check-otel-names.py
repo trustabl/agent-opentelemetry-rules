@@ -105,6 +105,8 @@ ENUM_FOR = {
     "trustabl.obligation.trigger": "obligation_trigger",
     "trustabl.obligation.protection": "obligation_protection",
     "trustabl.obligation.path": "obligation_path",
+    "trustabl.trace_context.hop": "trace_context_hop",
+    "trustabl.trace_context.carrier": "trace_context_carrier",
     "trustabl.hook.status": "hook_status",
     "trustabl.containment_level": "containment_level",
     "trustabl.sandbox.proof_result": "proof_result",

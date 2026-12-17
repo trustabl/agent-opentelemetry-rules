@@ -613,6 +613,25 @@ obligation_path:
       enum: [planned, substitute, unknown]
       purpose: Was the effect reached on the workflow's own route or another after a failure (OTL-122)?
 
+# OTL-121, labels profile 1.4.0: written by mark_trace_context / markTraceContext /
+# MarkTraceContext on the caller's client span for a call to an MCP server, integration platform
+# or gateway, observed as sent; repeat calls keep the carrier highest in tool_arguments >
+# mcp_meta > vendor_header > http_header > none and turn differing hops into other; whether the
+# hop joined is derived, not a key. Read by rules/trace_context_in_tool_arguments.yaml,
+# rules/trace_context_not_sent.yaml and rules/trace_context_hop_not_joined.yaml.
+trace_context:
+  attributes:
+    - name: trustabl.trace_context.hop
+      on_span: the caller's client span for a call to an MCP server, integration platform or gateway
+      type: enum
+      enum: [mcp_server, integration_platform, gateway, other]
+      purpose: The kind of hop the request went to; other for another kind, or several on one span.
+    - name: trustabl.trace_context.carrier
+      on_span: the caller's client span for a call to an MCP server, integration platform or gateway
+      type: enum
+      enum: [mcp_meta, http_header, vendor_header, tool_arguments, none]
+      purpose: Where the request carried trace context, as sent (by place, not format).
+
 # ============================================================
 # Feature labels, batch A: Graduated Containment, Sandbox Policy Assurance, Contract-Drift
 # Alerts, Fleet Watch
@@ -830,7 +849,8 @@ stop_everywhere:
 # ============================================================
 # Read by rules/guard_evaluation_error.yaml and rules/nested_root_invocation.yaml, and (the two
 # gen_ai.usage.cost names) rules/cost_currency_inconsistent.yaml, and (server.address)
-# rules/egress_tls_retry_unverified.yaml and rules/egress_tls_unverified.yaml. None of these is
+# rules/egress_tls_retry_unverified.yaml and rules/egress_tls_unverified.yaml, and
+# (server.address, mcp.method.name) the three trace_context rules. None of these is
 # a trustabl.* label: the standard names are used as the OpenTelemetry GenAI conventions define
 # them, and the guard.* names are used as OpenLIT emits them. Nothing here is added to the labels
 # spec.
@@ -859,8 +879,15 @@ otel_standard_and_openlit_names:
       on_span: client spans
       type: string
       purpose: >
-        The host the request went to. Evidence for egress_tls_retry_unverified and
-        egress_tls_unverified.
+        The host the request went to. Evidence for egress_tls_retry_unverified,
+        egress_tls_unverified, trace_context_in_tool_arguments, trace_context_not_sent and
+        trace_context_hop_not_joined.
+    - name: mcp.method.name
+      on_span: MCP client spans
+      type: string
+      purpose: >
+        The MCP method (tools/call). Evidence for trace_context_in_tool_arguments,
+        trace_context_not_sent and trace_context_hop_not_joined.
   openlit_specific:
     - name: guard.evaluation
       kind: span event
