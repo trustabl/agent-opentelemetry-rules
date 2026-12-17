@@ -20,7 +20,9 @@
 -- The walk goes down ParentSpanId, one level per step, up to max_depth. Each step is filtered by
 --   the candidates' TraceId and the lookback, because ParentSpanId has no index and only TraceId
 --   has a bloom filter. A span is judged only once it ended (Timestamp + Duration) at least
---   settle_s ago, so late hop spans can arrive.
+--   settle_s ago, so late hop spans can arrive. A linking span lives in another trace, so the
+--   link scan cannot use the TraceId index; it keeps only spans whose Links.TraceId names a
+--   candidate's trace.
 -- SHADOW: a missing descendant can also mean the hop exports to another backend, was sampled out,
 --   or arrived after settle_s. Promotion needs the evaluator predicate and a signal that the hop
 --   reports to this store (for example the same server.address joining at least once).
@@ -79,7 +81,7 @@ WITH RECURSIVE
       SELECT link_trace, link_span, ResourceAttributes['service.name'] AS link_svc
       FROM otel.otel_traces
       ARRAY JOIN `Links.TraceId` AS link_trace, `Links.SpanId` AS link_span
-      WHERE notEmpty(`Links.SpanId`)
+      WHERE hasAny(`Links.TraceId`, (SELECT groupArray(TraceId) FROM candidates))
         AND Timestamp >= now() - toIntervalSecond(lookback_s)
     ) AS l ON l.link_trace = c.TraceId AND l.link_span = c.SpanId
     WHERE l.link_svc != '' AND l.link_svc != c.svc

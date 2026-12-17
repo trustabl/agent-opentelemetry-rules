@@ -122,6 +122,18 @@ span("c_long", "s1", "tools/call search", kind="Client", ago_s=600, dur_s=400,
 span("c_old", "s1", "tools/call search", kind="Client", ago_s=3 * 86400,
      attrs=sent("mcp_meta"))                    # silent: outside the lookback
 
+
+def chain(trace, depth):
+    """A candidate whose only span in another service sits `depth` levels below it."""
+    span(trace, "s0", "tools/call search", kind="Client", ago_s=600, attrs=sent("mcp_meta"))
+    for d in range(1, depth + 1):
+        span(trace, f"s{d}", f"step {d}", parent=f"s{d - 1}", ago_s=600,
+             svc="mcp-server" if d == depth else "caller")
+
+
+chain("d_32", 32)   # silent: the other service is at depth 32, the max_depth cap
+chain("d_33", 33)   # fires: the other service is at depth 33, past the cap
+
 A_COLS = ["TraceId", "SpanId", "SpanName", "hop", "mcp_method", "tool_name", "server_address",
           "rule_id", "severity"]
 C_COLS = ["TraceId", "SpanId", "SpanName", "hop", "carrier", "mcp_method", "server_address",
@@ -141,7 +153,8 @@ CASES = {
     "trace_context_in_tool_arguments": ("TraceId", {"a_mcp", "a_platform", "a_gateway", "a_other",
                                                     "a_no_hop", "c_args"}),
     "trace_context_not_sent": ("TraceId", {"b_none", "b_none_platform", "c_none"}),
-    "trace_context_hop_not_joined": ("TraceId", {"c_alone", "c_own", "c_split", "c_selflink"}),
+    "trace_context_hop_not_joined": ("TraceId", {"c_alone", "c_own", "c_split", "c_selflink",
+                                                  "d_33"}),
 }
 EXACT = {
     "trace_context_in_tool_arguments": lambda r: full(r, A_COLS) == sorted([
@@ -173,6 +186,8 @@ EXACT = {
         ("c_split", "s1", "execute_tool crm_sync", "integration_platform", "vendor_header", "",
          "www.workato.com", C, "low"),
         ("c_selflink", "s1", "tools/call search", "mcp_server", "mcp_meta", "tools/call",
+         "mcp.example.com", C, "low"),
+        ("d_33", "s0", "tools/call search", "mcp_server", "mcp_meta", "tools/call",
          "mcp.example.com", C, "low"),
     ]),
 }
