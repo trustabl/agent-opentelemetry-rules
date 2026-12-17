@@ -632,6 +632,31 @@ trace_context:
       enum: [mcp_meta, http_header, vendor_header, tool_arguments, none]
       purpose: Where the request carried trace context, as sent (by place, not format).
 
+# OTL-123: how an agent took in context handed over by another agent. Written by
+# mark_agent_handoff / markAgentHandoff / MarkAgentHandoff (labels profile 1.4.0) on the receiving
+# agent's span (its invoke_agent span, else the model call that consumed the context) when it
+# takes the context in, never on the sender's span. A text handoff writes
+# trustabl.agent_handoff.medium only; any other medium also writes trustabl.agent_handoff.mapper
+# and trustabl.agent_handoff.target_guard. Repeat calls on one span keep the riskiest. Enums only.
+# Read by rules/agent_handoff_latent_unguarded.yaml.
+agent_handoff:
+  receiving_agent:
+    - name: trustabl.agent_handoff.medium
+      on_span: the receiving agent's span at handoff
+      type: enum
+      enum: [text, kv_cache, hidden_state, other]
+      purpose: The form the handed-over context took (OTL-123).
+    - name: trustabl.agent_handoff.mapper
+      on_span: the receiving agent's span at handoff
+      type: enum
+      enum: [none, pinned, unpinned]
+      purpose: Whether the translation into the receiver's model was the one fixed ahead of time; absent for text (OTL-123).
+    - name: trustabl.agent_handoff.target_guard
+      on_span: the receiving agent's span at handoff
+      type: enum
+      enum: [applied, none]
+      purpose: Whether a check ran on the received state before the receiver generated from it; absent for text (OTL-123).
+
 # ============================================================
 # Feature labels, batch A: Graduated Containment, Sandbox Policy Assurance, Contract-Drift
 # Alerts, Fleet Watch
