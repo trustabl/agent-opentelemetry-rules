@@ -133,6 +133,8 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `trace_context_in_tool_arguments` | works once a caller calls `mark_trace_context` (labels profile 1.4.0); no producer does yet | yes |
 | `trace_context_not_sent` | shadow; works once a caller calls `mark_trace_context` (labels profile 1.4.0) | yes |
 | `trace_context_hop_not_joined` | shadow; OpenLIT query only (the evaluator cannot walk descendants or read links yet) | yes |
+| `agent_handoff_latent_unguarded` | shadow; works once the receiving host calls `mark_agent_handoff` (labels profile 1.4.0); no producer does yet | yes |
+
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -548,6 +550,43 @@ one), so until then the rules see only callers that label by hand.
 OpenLIT queries and a chdb runner
 (`translations/openlit/tests/run_otl_121_trace_context_queries.py`, with fire, silent and edge
 cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
+## OTL-123: latent handoff between agents
+
+One shadow rule from Research Randy RTP-133 (OTL-123). It reads three span attributes that the
+labels SDK writes from profile 1.4.0 (`mark_agent_handoff` / `markAgentHandoff` /
+`MarkAgentHandoff`, called by the receiving host on the receiving agent's span when it takes
+handed-over context in): `trustabl.agent_handoff.medium` (`text`, `kv_cache`, `hidden_state` or
+`other`), `trustabl.agent_handoff.mapper` (`none`, `pinned` or `unpinned`) and
+`trustabl.agent_handoff.target_guard` (`applied` or `none`). All three are listed in
+`attribute-profile.yaml`, in their own `agent_handoff` section; the rule uses `all` of `field`
+with `in` and `eq`. It reports `trustabl.agent_handoff.medium`, `trustabl.agent_handoff.mapper`,
+`trustabl.handoff_id`, `gen_ai.agent.name` and `gen_ai.request.model`.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `agent_handoff_latent_unguarded` | high | arXiv 2611.34278 | yes |
+
+- `agent_handoff_latent_unguarded` (shadow): a span has a `medium` of `kv_cache`, `hidden_state`
+  or `other` and a `target_guard` of `none`: the context arrived as model state and nothing
+  checked it on the receiving side. `mapper` is evidence, not a condition; `none` (same model)
+  still fires, because the state bypasses every text filter all the same. `applied`, `text` and
+  unlabelled spans stay silent. Fix class `agent_handoff.text_or_target_guard`: hand off as text,
+  or guard the receiver. Limits: only hosts that call the helper are seen; repeat calls on one
+  span keep the riskiest, so a finding cannot say how many handoffs were unguarded; on a span
+  whose attributes cannot be read, the last call wins.
+
+Not a duplicate: `handoff_unbound` asks whether the receiving agent carries a policy binding; this
+rule asks how its context arrived. Both can fire on one span, with different fixes.
+
+Shadow because the threat rests on one paper and the paper's guard is not released code. The
+rule's header names the promotion bar: a second independent source, a released receiver-side
+guard, and a reviewed true positive from a shadow run on a real producer's traces.
+
+An OpenLIT query and a chdb runner
+(`translations/openlit/tests/run_otl_123_agent_handoff_queries.py`, with fire, silent and edge
+cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
 
 ## OTEL-A: write after the budget said stop
 

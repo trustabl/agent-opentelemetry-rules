@@ -137,7 +137,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries, the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`) and the three OTL-121 trace-context queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries, the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`), the three OTL-121 trace-context queries and the OTL-123 agent handoff query (`agent_handoff_latent_unguarded`) were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -378,6 +378,28 @@ why.
   `tool_arguments` for the join rule, and spans younger than `settle_s` counted from their end
   (one that started 600 s ago and ran 400 s is not judged yet). Span ids repeat across traces on
   purpose, so a match by span id alone would report the wrong case.
+
+## OTL-123 query (latent handoff between agents)
+
+One query from Research Randy RTP-133 (OTL-123). The rule file is in
+[`../../rules/`](../../rules/). It reads the agent handoff span attributes from `SpanAttributes`
+(labels profile 1.4.0). The rule is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `agent_handoff_latent_unguarded` | [`agent_handoff_latent_unguarded.sql`](agent_handoff_latent_unguarded.sql) | yes |
+
+- Returns one row per matching span with its `medium`, `mapper`, `handoff_id`, `agent_name` and
+  `request_model`, the rule's evidence. A missing one comes back empty.
+- Matches `trustabl.agent_handoff.medium` in `kv_cache`, `hidden_state` or `other` and
+  `trustabl.agent_handoff.target_guard` = `none`. Its first line says `(SHADOW)` and its header
+  says why.
+- Test: `python3 translations/openlit/tests/run_otl_123_agent_handoff_queries.py` covers fire,
+  silent and edge cases (each non-text medium with `none`, with and without `trustabl.handoff_id`,
+  on an agent span and a model-call span; silent for `applied`, `text`, unlabelled, no
+  `target_guard`, outside the lookback), and edge strings: `NONE`, ` none` and an empty guard,
+  and `KV_CACHE`, all silent.
+
 
 ## Event conditions and names
 
