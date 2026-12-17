@@ -567,6 +567,8 @@ authored:
   - trustabl.trace_context_in_tool_arguments   # rules/trace_context_in_tool_arguments.yaml
   - trustabl.trace_context_not_sent            # rules/trace_context_not_sent.yaml  (shadow: true)
   - trustabl.trace_context_hop_not_joined      # rules/trace_context_hop_not_joined.yaml  (shadow: true)
+  # OTL-123 (Research Randy RTP-133; agent handoff span attributes, labels profile 1.4.0)
+  - trustabl.agent_handoff_latent_unguarded  # rules/agent_handoff_latent_unguarded.yaml  (shadow: true)
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)
