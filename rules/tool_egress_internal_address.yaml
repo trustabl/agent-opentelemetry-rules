@@ -1,0 +1,106 @@
+# trustabl.tool_egress_internal_address
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. Source: GitHub security advisory
+# GHSA-8252-gw22-5q42 (auth-fetch-mcp, CVE-2026-77625, published 15 Jul 2026), "SSRF protection
+# bypass via HTTP redirect and DNS rebinding". Advisory text: "assertSafeUrl validates ONLY the
+# initial URL string. Both network sinks then follow HTTP redirects WITHOUT re-validating the
+# redirect target, and re-resolve DNS independently of the check. An attacker-controlled public URL
+# that issues a 302 to an internal address, or a DNS-rebinding host, reaches internal/loopback/
+# cloud-metadata services." Impact: "SSRF from the MCP-server process to loopback / link-local /
+# cloud metadata (169.254.169.254) / internal services ... theft of cloud IAM credentials".
+# Affected: auth-fetch-mcp <= 3.0.2 (npm).
+#
+# A URL pre-check cannot see a redirect or a rebinding host. The connection that was actually made
+# can: network.peer.address is the address the client connected to. Fires on an HTTP CLIENT span
+# that is a descendant of an execute_tool span in the same trace and whose peer address (or
+# server.address when it is itself an IP and no peer address is set) is in a loopback, link-local,
+# private, unique-local or other internal range.
+#
+# Address forms. Brackets are stripped and a zone id is cut off (fe80::1%eth0 is judged as fe80::1).
+# An IPv4-mapped address (::ffff:127.0.0.1) and a NAT64 address (64:ff9b::/96, for example
+# 64:ff9b::a9fe:a9fe, the metadata address 169.254.169.254) are judged by the IPv4 address inside,
+# so a NAT64 address is internal only when its embedded IPv4 is. The IPv6 unspecified address ::
+# (::/128, reaches localhost on Linux) is internal, like 0.0.0.0/8.
+#
+# Names. network.peer.address, server.address, url.full and http.request.method are standard
+# OpenTelemetry names, and span kind is the span's own kind; all are read as they are. No trustabl.*
+# key is added; the labels spec is not touched.
+#
+# Not a duplicate. No OTel rule reads url or network attributes. ungrounded_destination (shadow)
+# asks whether a destination was grounded, not what class of address it is. Research Randy RTP-053
+# (metadata and link-local egress deny, on resolved IPs after each redirect) and MCP-064 are the
+# design-time and static versions of the same control; this rule is the runtime check that it held.
+#
+# Limits.
+#   - It needs HTTP client instrumentation in the process that makes the fetch. A browser-driven
+#     fetch (Playwright page.goto, as in auth-fetch-mcp itself) may emit no HTTP client span, and
+#     then nothing is seen.
+#   - The span must have an execute_tool ancestor in the same trace. A fetch made outside a tool
+#     call, or a trace with a missing intermediate span, is not seen.
+#   - A tool that is meant to reach an internal service (a company API on 10.0.0.0/8) fires until its
+#     range is listed in allowed_ranges.
+#   - A hostname in server.address is not resolved. Without network.peer.address only an IP
+#     literal is judged.
+#   - network.peer.address is Recommended, not Required, on HTTP client spans.
+#   - Older instrumentations: net.peer.ip (deprecated, the name before network.peer.address) is read
+#     when network.peer.address is absent; it is listed in attribute-profile.yaml as a deprecated
+#     name. net.peer.name and net.sock.peer.addr are not read.
+
+id: trustabl.tool_egress_internal_address
+title: A tool call made an HTTP request to a loopback, link-local or private address
+severity: high
+fix_class: tool.block_internal_egress
+
+params:
+  internal_ranges:
+    default: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, '::/128', '::1/128', 'fc00::/7', 'fe80::/10']
+    description: >
+      Address ranges read as internal. 169.254.0.0/16 holds the cloud metadata address. An IPv4-mapped
+      IPv6 address and a NAT64 (64:ff9b::/96) address are judged by the IPv4 address inside; a zone id
+      is cut off first.
+  allowed_ranges:
+    default: []
+    description: Internal ranges a tool is allowed to reach (a company API); never reported.
+
+when:
+  span: any
+  window: per_trace_id
+  condition:
+    all:
+      - field: span.kind
+        eq: client
+      - any:
+          - field: http.request.method
+            present: true
+          - field: url.full
+            present: true
+      - has_ancestor:
+          span: execute_tool
+      - any:
+          - field: network.peer.address
+            in_ip_ranges: internal_ranges
+            except_ip_ranges: allowed_ranges
+          - all:
+              - field: network.peer.address
+                present: false
+              - field: net.peer.ip           # deprecated name of network.peer.address
+                in_ip_ranges: internal_ranges
+                except_ip_ranges: allowed_ranges
+          - all:
+              - field: network.peer.address
+                present: false
+              - field: net.peer.ip
+                present: false
+              - field: server.address
+                in_ip_ranges: internal_ranges
+                except_ip_ranges: allowed_ranges
+
+evidence:
+  - network.peer.address
+  - net.peer.ip
+  - server.address
+  - http.request.method
+  - gen_ai.tool.name
+  - gen_ai.agent.id
+
+shadow: false
