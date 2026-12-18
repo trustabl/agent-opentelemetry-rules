@@ -1,0 +1,49 @@
+# trustabl.template_eval_second_pass
+#
+# Research rule (Research Randy SCOPE-074, OTL-125). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Sources: CVE-2026-120353 (NVD 9.8 Critical) and apache/airflow PR #76244
+# (the common-ai provider rendered a prompt field twice: the first pass inserted support-ticket
+# text, the second evaluated it as a Jinja template, so a crafted ticket could run code and read
+# connections and variables). Reads the trustabl.template_eval.render_passes span attribute from
+# the labels SDK (agent-reliability-otel-labels, profile 1.4.0): mark_template_eval writes it on
+# the span of the task or tool that rendered a template field.
+#
+# Fires on a span whose trustabl.template_eval.render_passes is 2 or more: values already filled
+# in by one template pass were evaluated again as a template. Where the template text came from
+# does not matter here; an author-written template rendered twice still evaluates the values the
+# first pass inserted. Reports trustabl.template_eval.input_origin, trustabl.template_eval.renderer
+# (the component that ran the most passes) and trustabl.template_eval.context_secrets (whether a
+# payload could reach secrets).
+#
+# Not a duplicate: template_eval_untrusted_template reads the same span for outside text used as
+# the template itself, a different defect with a different fix (never treat input as a template,
+# here: render once). A span with both defects fires both. trustabl.template.id names the
+# Parameterized Template an agent was bound from; no rule reads it for template evaluation.
+#
+# Limits:
+#   - Only hosts that call the helper (mark_template_eval / markTemplateEval / MarkTemplateEval)
+#     are seen.
+#   - Producers must write the field's TOTAL passes: a component that renders an already-rendered
+#     field writes the earlier count + 1. A producer that writes 1 per component hides the second
+#     pass, because repeat calls on one span keep the highest count.
+#   - Severity stays high when trustabl.template_eval.context_secrets is false (the rule format has
+#     one severity per rule); it is shown as evidence.
+
+id: trustabl.template_eval_second_pass
+title: A template field was evaluated again after its values were filled in
+severity: high
+fix_class: template_eval.render_once
+
+when:
+  span: any
+  condition:
+    field: trustabl.template_eval.render_passes
+    gte: 2
+
+evidence:
+  - trustabl.template_eval.input_origin
+  - trustabl.template_eval.renderer
+  - trustabl.template_eval.context_secrets
+  - trustabl.template_eval.render_passes
+
+shadow: false

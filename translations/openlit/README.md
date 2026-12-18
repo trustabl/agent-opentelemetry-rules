@@ -138,7 +138,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries and the two OTL-124 render queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries, the two OTL-124 render queries and the two OTL-125 template evaluation queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -321,6 +321,32 @@ profile 1.4.0).
   edge cases (`sanitized_html`, `text`, a wrong event name, `raw_html` on an unrelated event next
   to a harmless `trustabl.render` one, outside the lookback, `status_link` with `allowlisted`, links
   shown inert).
+
+## OTL-125 queries (template evaluation)
+
+Two queries, one SQL file each, from Research Randy SCOPE-074 (OTL-125). Rule files are in
+[`../../rules/`](../../rules/). Both read the `template_eval` span attributes from `SpanAttributes`
+(labels profile 1.4.0). `template_eval_untrusted_template` is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `template_eval_second_pass` | [`template_eval_second_pass.sql`](template_eval_second_pass.sql) | no |
+| `template_eval_untrusted_template` | [`template_eval_untrusted_template.sql`](template_eval_untrusted_template.sql) | yes |
+
+- Both return one row per matching span with its origin, renderer and `context_secrets`, the
+  rules' evidence; `template_eval_second_pass` also returns `render_passes`.
+- `template_eval_second_pass` reads `trustabl.template_eval.render_passes` the way the evaluator
+  reads a number, because `SpanAttributes` is `Map(String, String)`: surrounding whitespace
+  trimmed, then `toFloat64OrZero`, finite and `>= 2`. The comparison is numeric (`10` fires), and
+  `2.0`, ` 2`, `02` and `2e0` fire. A missing, empty, non-numeric (`two`), infinite (`inf`) or NaN
+  value stays silent.
+- `template_eval_untrusted_template` matches `trustabl.template_eval.input_origin` in `run_conf`,
+  `external_content`, `model_output`, `tool_output` or `mixed`; `operator` stays silent. Its first
+  line says `(SHADOW)` and its header says why.
+- Test: `python3 translations/openlit/tests/run_otl_125_template_eval_queries.py` covers fire, silent
+  and edge cases (one pass, unlabelled, pass counts written as `2.0`, ` 2`, `02`, `2e0`, `-1`, empty,
+  `two`, `inf` and `nan`, 10 passes, every outside origin, `mixed`, `operator` with two passes that
+  fires only the second-pass rule, outside the lookback for both rules).
 
 ## Event conditions and names
 
