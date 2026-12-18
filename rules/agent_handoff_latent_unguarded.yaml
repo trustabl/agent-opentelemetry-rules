@@ -1,0 +1,62 @@
+# trustabl.agent_handoff_latent_unguarded
+#
+# Research rule (Research Randy RTP-133, OTL-123). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Source: arXiv 2611.34278, "Latent-in-the-Middle: On the Security of
+# Cross-Model Latent Communication in Multi-Agent Systems" (a target model follows injected
+# instructions far more often when its context arrives as another model's translated KV cache
+# than as text; the paper's mitigation is a guard on the receiving side). Reads the
+# trustabl.agent_handoff.medium, trustabl.agent_handoff.mapper and
+# trustabl.agent_handoff.target_guard span attributes from the labels SDK
+# (agent-reliability-otel-labels, profile 1.4.0): the receiving host calls mark_agent_handoff on
+# the receiving agent's span (its invoke_agent span, else the model call that consumed the
+# context) when it takes the context in.
+#
+# Fires on a span whose trustabl.agent_handoff.medium is kv_cache, hidden_state or other (the
+# context arrived as model state, not text) and whose trustabl.agent_handoff.target_guard is none
+# (nothing checked the received state before the receiver generated from it). mapper none (the
+# same model on both sides) still fires: the state bypasses every text filter all the same; the
+# paper did not measure that case. target_guard applied, medium text, and a span without these
+# labels stay silent. Reports trustabl.agent_handoff.medium, trustabl.agent_handoff.mapper,
+# trustabl.handoff_id, gen_ai.agent.name and gen_ai.request.model.
+#
+# Not a duplicate: handoff_unbound asks whether the receiving agent carries a policy binding; this
+# asks how its context arrived. Both can fire on one span, with different fixes.
+#
+# Shadow because the threat rests on one paper and the paper's guard is not released code, so
+# today the only fix is "hand off as text". Promote (flip shadow here, the SQL's first line, the
+# authored: entry and the evaluator pack; no label change) when:
+#   1. a second independent source (a replication, advisory or incident) shows injection or
+#      jailbreak following through a latent handoff in released software;
+#   2. a receiver-side guard exists as released code, so the fix has a second branch; and
+#   3. a shadow run on a real producer's traces has at least one reviewed true positive.
+#
+# Limits:
+#   - Only hosts that call the helper (mark_agent_handoff / markAgentHandoff / MarkAgentHandoff)
+#     are seen; no Trustabl-shipped producer exists yet.
+#   - Repeat calls on one span keep the riskiest, so a finding cannot say how many handoffs into
+#     the span were unguarded.
+#   - On a span whose attributes cannot be read, the last non-text call wins; a text call
+#     writes nothing there.
+
+id: trustabl.agent_handoff_latent_unguarded
+title: An agent took handed-over context as model state, not text, with no check on the receiving side
+severity: high
+fix_class: policy.require_text_or_guard_on_handoff
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.agent_handoff.medium
+        in: [kv_cache, hidden_state, other]
+      - field: trustabl.agent_handoff.target_guard
+        eq: none
+
+evidence:
+  - trustabl.agent_handoff.medium
+  - trustabl.agent_handoff.mapper
+  - trustabl.handoff_id
+  - gen_ai.agent.name
+  - gen_ai.request.model
+
+shadow: true   # research-stage threat; promotion bar in the header
