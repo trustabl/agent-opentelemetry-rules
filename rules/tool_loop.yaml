@@ -9,6 +9,25 @@
 # Shape defined in ../rule-ir-schema.yaml. Source: internal strategy memo
 # "Process metadata, portable rules, and a policy control plane" (30 Aug
 # 2026), §5.5.
+#
+# Revision (2026-12-10): the window slides over the whole run. It used to be the run's last 5
+# calls only, which missed every loop the agent later broke out of. Source for the change: Dunetrace
+# v0.6.1, docs/detectors.md, commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2: "The whole run is
+# scanned, latest window first. ... Looking only at the last 5 (or 6) tool calls missed every loop
+# the agent later broke out of: eight identical searches followed by five other calls read as a
+# clean run. The signal's `step_index` is the last call of the latest qualifying window."
+# What a loop is has not changed: 3 or more calls with the same trustabl.tool.input_fp inside 5
+# consecutive calls, calls whose side effect is pure are not counted. Calls are ordered by
+# trustabl.step_index; a run shorter than 5 calls is one window. The rule reports the step_index
+# of the last call of the latest qualifying window (per input_fp) in the run.
+#
+# OpenLIT lookback (read this before alerting on it). "The whole run" is the rule's window. The
+# OpenLIT query only reads spans from its lookback (query.sql, 10 minutes by default), so it scans
+# the part of the run that falls inside that lookback, not the whole run beyond it: a loop whose
+# calls are older than the lookback is not seen, and a window that straddles the cutoff loses its
+# older calls. Each evaluation re-reads the same window, so a loop that is still inside the lookback
+# fires again on every evaluation. A consumer should dedupe, by trace and step_index (the key of one
+# loop in one run; for tool_loop add input_fp, one run can hold several loops).
 
 id: trustabl.tool_loop
 title: Repeated tool call with identical arguments
@@ -23,7 +42,7 @@ maps_to_static: TOOL_IDEMPOTENCY / LOOP_UNBOUNDED
 
 when:
   span: execute_tool
-  window: last_5_tool_calls_in_run
+  window: any_5_consecutive_tool_calls_in_run   # sliding over step_index order, whole run
   condition:
     count_same: trustabl.tool.input_fp
     gte: 3

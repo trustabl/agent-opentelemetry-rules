@@ -19,7 +19,7 @@ groups:
       - uid: trustabl-tool-loop
         title: "trustabl.tool_loop"
         # Maps from rules/tool_loop.yaml: when.span=execute_tool,
-        # when.window=last_5_tool_calls_in_run -> 5m range,
+        # when.window=any_5_consecutive_tool_calls_in_run -> 5m range,
         # when.condition.count_same/gte -> the threshold expression below.
         condition: C
         data:
@@ -61,7 +61,7 @@ groups:
         annotations:
           summary: "Repeated tool call with identical arguments"
           description: >-
-            Same trustabl.tool.input_fp seen 3+ times in the last 5 tool
+            Same trustabl.tool.input_fp seen 3+ times in 5 consecutive tool
             calls of a run, with a non-"pure" side effect. See
             gen_ai.tool.name, trustabl.tool.attempt, and trustabl.step_index
             on the matching spans for evidence.
