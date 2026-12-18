@@ -1,0 +1,44 @@
+# trustabl.egress_tls_unverified
+#
+# Research rule (Research Randy SCOPE-075, OTL-126). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Source: nanobot GHSA-mxwj-93g9-cc5r (an API key sent over a connection
+# whose certificate was not checked). Reads the trustabl.egress.tls_verify span attribute from the
+# labels SDK (agent-reliability-otel-labels, profile 1.4.0): mark_egress_tls writes it on the
+# client span of a model or tool request.
+#
+# Fires on a span whose trustabl.egress.tls_verify is off (certificate not checked) or not_tls
+# (plain HTTP). full and custom_ca stay silent. Reports trustabl.egress.tls_verify,
+# server.address (the host) and gen_ai.provider.name.
+#
+# Not a duplicate: egress_tls_retry_unverified reads trustabl.egress.tls_downgrade on the same span
+# for a retry that dropped verification (a different fix: fail closed on a TLS error; here: verify
+# always). A downgraded span fires both.
+#
+# Shadow until OTL-029 adds a credential label (trustabl.egress.credential, with
+# trustabl.egress.redirect in the same group): an unverified connection is clearly a finding only
+# when a credential rode on it, and today a local model server on http://localhost is reported
+# too. Then it becomes active, joined to that label (credential not none); the join's shape (span
+# field or effect event) follows OTL-029's final placement.
+#
+# Limits:
+#   - Only hosts that call the helper (mark_egress_tls / markEgressTls / MarkEgressTLS) are seen.
+#   - Repeat calls on one span keep the weakest posture, so a finding cannot say how many calls on
+#     the span were unverified.
+
+id: trustabl.egress_tls_unverified
+title: A model or tool request went over a connection whose certificate was not checked
+severity: medium
+fix_class: egress.verify_tls
+
+when:
+  span: any
+  condition:
+    field: trustabl.egress.tls_verify
+    in: ["off", not_tls]   # quoted: YAML 1.1 parsers read bare off as false
+
+evidence:
+  - trustabl.egress.tls_verify
+  - server.address
+  - gen_ai.provider.name
+
+shadow: true   # until OTL-029 adds trustabl.egress.credential (see header)

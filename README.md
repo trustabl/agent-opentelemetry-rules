@@ -131,6 +131,8 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `agent_link_unchecked_scheme` | works once the host calls `mark_render` with `link_scheme` (labels profile 1.4.0) | yes |
 | `template_eval_second_pass` | works once the host calls `mark_template_eval` and writes the field's total passes (labels profile 1.4.0) | yes |
 | `template_eval_untrusted_template` | shadow; works once the host calls `mark_template_eval` (labels profile 1.4.0) | yes |
+| `egress_tls_retry_unverified` | works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
+| `egress_tls_unverified` | shadow; works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -421,6 +423,44 @@ A span with both defects fires both rules (two fixes). Neither reads `trustabl.t
 names the Parameterized Template an agent was bound from.
 
 OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_125_template_eval_queries.py`,
+with fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or
+a real SDK trace.
+
+## OTL-126: client TLS posture
+
+Two rules from Research Randy SCOPE-075 (OTL-126). Both read the egress TLS span attributes that
+the labels SDK writes from profile 1.4.0 (`mark_egress_tls` / `markEgressTls` / `MarkEgressTLS`,
+on the client span of a model or tool request). The two attributes are listed in
+`attribute-profile.yaml`; the rules use `field` with `eq` and `in`. Both report
+`trustabl.egress.tls_verify`, `server.address` (the host) and `gen_ai.provider.name`.
+
+| Rule | Severity | Source | Shadow | Static rule |
+|------|----------|--------|--------|-------------|
+| `egress_tls_retry_unverified` | high | nanobot GHSA-mxwj-93g9-cc5r | no | AGSRV-004 |
+| `egress_tls_unverified` | medium | nanobot GHSA-mxwj-93g9-cc5r | yes | none |
+
+- `egress_tls_retry_unverified`: a span has `trustabl.egress.tls_downgrade` of
+  `retry_unverified`: a retry of the request dropped TLS verification. Wrong whatever the request
+  carried. `maps_to_static: AGSRV-004` points at the scanner rule for the same bug in source code.
+  Limit: the helper sets `retry_unverified` by itself only when the span's posture so far is
+  verified (`full` or `custom_ca`) and this call is `off`; otherwise only when the caller marks
+  it. The span keeps no call history, so once an unverified posture is recorded a later `off` is
+  not a new downgrade, and a later `not_tls` (a different URL) is not detected. A retry on a new
+  client span is not joined to the first attempt.
+- `egress_tls_unverified` (shadow): a span has `trustabl.egress.tls_verify` of `off` (certificate
+  not checked) or `not_tls` (plain HTTP); `full` and `custom_ca` stay silent. Shadow because an
+  unverified connection is clearly a finding only when a credential rode on it, and no label says
+  so yet: a local model server on `http://localhost` is reported too. Limit: repeat calls on one
+  span keep the weakest posture, so a finding cannot say how many calls were unverified.
+
+A downgraded span fires both rules (two fixes: fail closed on a TLS error, and verify always).
+Only hosts that call the helper are seen.
+
+Follow-up: when OTL-029 adds `trustabl.egress.credential`, `egress_tls_unverified` becomes active,
+joined to that label (credential not `none`); the join's shape (span field or effect event) follows
+OTL-029's final placement.
+
+OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_126_egress_tls_queries.py`,
 with fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or
 a real SDK trace.
 
