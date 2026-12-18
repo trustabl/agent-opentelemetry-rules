@@ -32,7 +32,7 @@
 id: trustabl.template_eval_second_pass
 title: A template field was evaluated again after its values were filled in
 severity: high
-fix_class: template.render_once
+fix_class: template_eval.render_once
 
 when:
   span: any

@@ -30,7 +30,7 @@
 id: trustabl.trace_context_in_tool_arguments
 title: A tool call carried trace context inside the tool's arguments
 severity: medium
-fix_class: trace_context.use_protocol_carrier
+fix_class: instrumentation.use_protocol_carrier
 
 when:
   span: any
