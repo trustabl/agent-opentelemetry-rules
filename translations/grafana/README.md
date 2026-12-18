@@ -13,7 +13,7 @@ see "Status" at the bottom for what's automated and what isn't.
 |---|---|
 | `when.span: execute_tool` | Span filter: `span.gen_ai.operation.name="execute_tool"` |
 | `when.condition.count_same: trustabl.tool.input_fp` | The TraceQL selector keys on `span.trustabl.tool.input_fp != ""`, and the surrounding `count_over_time(...)` aggregates occurrences of it |
-| `when.window: last_5_tool_calls_in_run` | Approximated as a Tempo query range — memo §5.6's sketch uses `[5m]`; this is a time-window approximation of a call-count window, not an exact translation (see below) |
+| `when.window: any_5_consecutive_tool_calls_in_run` | Approximated as a Tempo query range — memo §5.6's sketch uses `[5m]`; this is a time-window approximation of a call-count window, not an exact translation (see below) |
 | `when.condition.gte: 3` | The alert rule's threshold expression: `type: threshold`, `evaluator: {type: gt, params: [3]}` |
 | `title` | Alert rule `title` and dashboard panel `title` |
 | `severity: high` | Alert rule `labels.severity` |
@@ -63,8 +63,10 @@ TraceQL form and trigger on `B threshold > 2` against a reduce expression.
   more complete query would add `&& span.trustabl.tool.side_effect != "pure"`
   to the span filter. Left out to stay consistent with the memo's sketch;
   flagged so it isn't mistaken for a deliberate omission.
-- **`when.window: last_5_tool_calls_in_run`** is a call-count window
-  ("the last 5 tool calls"). The plain TraceQL search does not enforce this
+- **`when.window: any_5_consecutive_tool_calls_in_run`** is a call-count window
+  (any 5 consecutive tool calls of a run; revised 2026-12-10 from "the last 5"). The
+  5-minute query is evaluated on every alert interval, so it already sees a loop while it
+  runs and does not depend on where the run ended; it is still a time window, not a call count. The plain TraceQL search does not enforce this
   window at all — it returns any matching span in the selected time range.
   The `count_over_time` form approximates it as a 5-minute *time* window,
   which is not equivalent: an agent making tool calls faster or slower than
