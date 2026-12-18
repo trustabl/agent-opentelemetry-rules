@@ -10,7 +10,7 @@ Status words:
 - **Needs other data**: the rule reads something the labels SDK does not write, so it stays
   silent or cannot be judged until another component supplies it.
 
-Eight rules have an OpenLIT query. "Works" does not mean a query exists for your backend
+Nine rules have an OpenLIT query. "Works" does not mean a query exists for your backend
 (see the last column).
 
 | Rule | What it catches, and why it matters | Status | OpenLIT query |
@@ -24,9 +24,9 @@ Eight rules have an OpenLIT query. "Works" does not mean a query exists for your
 | `dspm_unbound` | An agent run has no data-security policy attached. Sensitive data may be handled with no protection declared. It looks for a data-security policy marked required, so one marked optional does not clear it. It fires on any run without one, whether or not that agent needs one. | Works | yes |
 | `policy_drift` | The fingerprint of a policy changed during one run. The rules in force may have been swapped mid-task. It compares per policy, so two different policies in one run are not a change. | Works (the query groups by trace, because the SDK writes the run id only on the root span) | yes |
 | `contract_drift` | The contract fingerprint changed during a run. The agent may have been running against different approved terms from one step to the next. Reads `trustabl.contract_hash`, which the labels spec reserves as a resource attribute that the deployment sets; the SDK does not write it. | Needs other data | no |
-| `irreversible_unguarded` | A tool call that cannot be undone ran with no limit applied to it. The SDK writes the limit (`trustabl.constraint.kind`) when the host copies the OWASP ACS Guardian's answer onto the span; on a host that does not, every irreversible call has no limit recorded and is flagged. | Works where the host stamps the Guardian's answer; no query yet | no |
-| `constraint_hit` | A configured limit denied or capped a tool call. Shown for trend-watching only, not as an alert. The SDK writes the decision; it writes `deny` but never `cap`. | Works for denials; no query yet | no |
-| `denied_then_answered` | A limit blocked a data lookup, yet the agent still gave a final answer. The answer may rest on data it was not allowed to use. The SDK writes the decision and the exit reason; the data class of the blocked lookup (`trustabl.constraint.data_class`) is not written. | Partial; no query yet | no |
+| `irreversible_unguarded` | A tool call that cannot be undone ran with no limit applied to it. The SDK writes the limit (`trustabl.constraint.kind`) when the host copies the OWASP ACS Guardian's answer onto the span; on a host that does not, every irreversible call has no limit recorded and is flagged. A denied call never ran, so it is not flagged. | Works where the host stamps the Guardian's answer; no query yet | no |
+| `constraint_hit` | A configured limit denied a tool call. Shown for trend-watching only, not as an alert. The SDK writes the decision. A deny the host wrote because Guard could not be reached is an outage, not a limit, and is skipped. | Works; no query yet | no |
+| `denied_then_answered` | A limit blocked a data lookup, yet the agent still gave a final answer without a later allowed lookup of the same kind of data. The answer may rest on data it was not allowed to use. The SDK writes the decision, the data class and the exit reason, but Guard does not classify a call's data yet, so today any deny followed by a final answer counts. | Partial (shadow until Guard writes the data class) | yes |
 
 ## Notes
 

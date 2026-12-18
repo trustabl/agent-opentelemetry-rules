@@ -27,7 +27,7 @@ data so any observability backend can evaluate it against live agent trace data.
   `tool_loop`, `retry_storm`, `policy_absent`, `policy_drift`,
   `contract_drift`, `irreversible_unguarded`, `constraint_hit` (shadow),
   `false_idempotent`, `handoff_unbound`, `instrumentation_degraded`,
-  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered`;
+  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered` (shadow);
   and twelve P1 rules (five active, seven shadow), listed in the P1 table below.
 - [`translations/`](translations/) — worked translations of the rules into
   vendor-native formats. Confidence varies by backend — see each subdirectory's
@@ -79,14 +79,17 @@ following the shape defined in [`rule-ir-schema.yaml`](rule-ir-schema.yaml):
 | [`handoff_unbound`](rules/handoff_unbound.yaml) | high | `policy.require_bundle_on_handoff` | no |
 | [`instrumentation_degraded`](rules/instrumentation_degraded.yaml) | medium | `instrumentation.add_emitter` | no |
 | [`dspm_unbound`](rules/dspm_unbound.yaml) | high | `policy.require_bundle` | no |
-| [`denied_then_answered`](rules/denied_then_answered.yaml) | high | `policy.require_constraint` | no |
+| [`denied_then_answered`](rules/denied_then_answered.yaml) | high | `policy.require_constraint` | **yes** |
 
 `constraint_hit` is shadow-only: constraint fires are expected behavior, not a
 defect — the rule surfaces them for trend analysis without paging anyone.
+`denied_then_answered` is shadow until Guard writes `trustabl.constraint.data_class`:
+until then it cannot tell a deny that a later allowed call resolved from one that was
+never resolved (see its Limits).
 
 The Grafana, Datadog, Langfuse, Dunetrace, Phoenix and LangSmith packs translate
 `tool_loop` only. The Grafana mapping table describes `tool_loop`; the other rules do not
-follow it. The OpenLIT pack covers eight rules (see above), each with its own reading
+follow it. The OpenLIT pack covers nine rules (see above), each with its own reading
 documented in its SQL header.
 
 ## Names
@@ -95,10 +98,12 @@ Attribute and event names follow the labels spec (`spec/keys.json` in
 `agent-reliability-otel-labels`); `scripts/check-otel-names.py` enforces it. Contract identity
 is `trustabl.contract_id` and `trustabl.contract_hash`: the spec reserves both as **resource**
 attributes that the deployment sets through `OTEL_RESOURCE_ATTRIBUTES`; the SDK does not write
-them. `trustabl.constraint.decision`, `.kind` and `.reason_code` are in the spec (profile
-1.2.0): the SDK writes them on `execute_tool` with `MarkConstraint`, copied from the OWASP ACS
-Guardian's answer. `trustabl.contract.version` and the other `trustabl.constraint.*` names
-(`binding_id`, `sha256`, `data_class`) are not in the spec and are allowlisted in
+them. `trustabl.constraint.decision`, `.kind`, `.reason_code` (profile 1.2.0) and
+`.data_class` (profile 1.3.0) are in the spec: the SDK writes them on `execute_tool` with
+`MarkConstraint`, copied from the OWASP ACS Guardian's answer. The data class uses Trustabl
+Guard DSPM's classes (`pii`, `phi`, `payment_card`, `credentials`, `confidential`,
+`financial`). `trustabl.contract.version` and the other `trustabl.constraint.*` names
+(`binding_id`, `sha256`) are not in the spec and are allowlisted in
 `scripts/otel-names-allowlist.txt` until the tech leads decide them. Event
 conditions (`absent_binding_type`, `absent_event`, `value_drift` per key) are defined in
 `rule-ir-schema.yaml`.
@@ -119,9 +124,9 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `dspm_unbound` | works | yes |
 | `policy_drift` | works | yes |
 | `contract_drift` | needs deployment to set the resource attributes | no |
-| `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged | no |
-| `constraint_hit` | decision written by the SDK; reads `deny` and `cap`, and the SDK never writes `cap` | no |
-| `denied_then_answered` | decision written by the SDK, `exit_reason` by `mark_run_end`; `trustabl.constraint.data_class` is not written | no |
+| `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged. A denied call never ran and is not read | no |
+| `constraint_hit` | decision written by the SDK; reads `deny`, skipping the host's `GUARDIAN_UNREACHABLE` outages | no |
+| `denied_then_answered` | decision and data class written by the SDK, `exit_reason` by `mark_run_end`; Guard does not classify a call's data yet, so every deny counts (shadow) | yes |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -150,7 +155,7 @@ are listed in [`scripts/otel-names-allowlist.txt`](scripts/otel-names-allowlist.
 | [`agent_edits_own_config`](rules/agent_edits_own_config.yaml) | critical | `policy.protect_agent_config` | **yes** |
 | [`delegation_trust_escalation`](rules/delegation_trust_escalation.yaml) | high | `policy.narrow_delegation` | **yes** |
 
-That makes 24 rules, 8 of them shadow (the 7 above and `constraint_hit`).
+That makes 24 rules, 9 of them shadow (the 7 above, `constraint_hit` and `denied_then_answered`).
 
 ## Stop Everywhere rules
 
