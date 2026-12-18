@@ -138,7 +138,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`) and the six OTEL-B queries (the revised `tool_loop` and `no_progress` included) and the two OTEL-C queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries and the two OTL-124 render queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -298,6 +298,29 @@ Two queries, one SQL file each, from the 2026-12-11 research feed. Rule files ar
   strings at run time, covers every format, JSON and event placement, the skipped fields, the span
   name, 31 near-miss values that must stay silent, the length boundaries, and checks that no output
   row or column carries a credential. It also runs `lookback_s` and `skip_fields` variants.
+
+## OTL-124 queries (agent output display)
+
+Two queries, one SQL file each, from Research Randy SCOPE-073 (OTL-124). Rule files are in
+[`../../rules/`](../../rules/). Both are active and read the `trustabl.render` span event (labels
+profile 1.4.0).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `agent_output_raw_html` | [`agent_output_raw_html.sql`](agent_output_raw_html.sql) | no |
+| `agent_link_unchecked_scheme` | [`agent_link_unchecked_scheme.sql`](agent_link_unchecked_scheme.sql) | no |
+
+- Both read the `trustabl.render` event from `Events.Name` / `Events.Attributes`, as
+  `guard_evaluation_error` does, and return one row per matching event with its surface, origin and
+  renderer privilege (empty when not written). The evaluator reports one finding per span.
+- `agent_output_raw_html` matches `trustabl.render.mode = raw_html`; a reply streamed as text and
+  shown final as raw HTML gives one row, for the final event.
+- `agent_link_unchecked_scheme` matches `trustabl.render.link_scheme = unchecked` on any surface;
+  `allowlisted`, `none` and an absent value stay silent.
+- Test: `python3 translations/openlit/tests/run_otl_124_render_queries.py` covers fire, silent and
+  edge cases (`sanitized_html`, `text`, a wrong event name, `raw_html` on an unrelated event next
+  to a harmless `trustabl.render` one, outside the lookback, `status_link` with `allowlisted`, links
+  shown inert).
 
 ## Event conditions and names
 

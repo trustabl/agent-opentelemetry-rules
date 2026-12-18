@@ -398,7 +398,7 @@ research_rules_2026_12_07_additions:
         name: guard.evaluation
         where:
           guard.classification: guard_error
-    used_by: guard_evaluation_error
+    used_by: guard_evaluation_error, agent_output_raw_html, agent_link_unchecked_scheme
 
   when.condition.has_ancestor:
     type: object (span, same_resource_attribute, stop_at_remote)
@@ -696,6 +696,9 @@ authored:
   # OTEL-C (research feed 2026-12-11; standard OpenTelemetry and OpenLIT names, no trustabl.* key)
   - trustabl.credential_in_span_attributes   # rules/credential_in_span_attributes.yaml
   - trustabl.cost_currency_inconsistent      # rules/cost_currency_inconsistent.yaml
+  # OTL-124 (Research Randy SCOPE-073; trustabl.render event, labels profile 1.4.0)
+  - trustabl.agent_output_raw_html           # rules/agent_output_raw_html.yaml
+  - trustabl.agent_link_unchecked_scheme     # rules/agent_link_unchecked_scheme.yaml
 
 # ============================================================
 # OTEL-A addition (rules/write_after_budget_stop.yaml)

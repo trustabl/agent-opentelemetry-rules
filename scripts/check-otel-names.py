@@ -116,6 +116,11 @@ ENUM_FOR = {
     "trustabl.data.action": "data_action",
     "trustabl.data.routing_target": "data_routing_target",
     "trustabl.data.source": "data_source",
+    "trustabl.render.surface": "render_surface",
+    "trustabl.render.origin": "render_origin",
+    "trustabl.render.mode": "render_mode",
+    "trustabl.render.link_scheme": "render_link_scheme",
+    "trustabl.render.renderer_privilege": "render_renderer_privilege",
 }
 current = None
 for n, line in enumerate((root / "attribute-profile.yaml").read_text().splitlines(), 1):
