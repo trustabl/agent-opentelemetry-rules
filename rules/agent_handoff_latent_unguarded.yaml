@@ -41,7 +41,7 @@
 id: trustabl.agent_handoff_latent_unguarded
 title: An agent took handed-over context as model state, not text, with no check on the receiving side
 severity: high
-fix_class: agent_handoff.text_or_target_guard
+fix_class: policy.require_text_or_guard_on_handoff
 
 when:
   span: any

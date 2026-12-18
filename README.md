@@ -574,7 +574,7 @@ with `in` and `eq`. It reports `trustabl.agent_handoff.medium`, `trustabl.agent_
   or `other` and a `target_guard` of `none`: the context arrived as model state and nothing
   checked it on the receiving side. `mapper` is evidence, not a condition; `none` (same model)
   still fires, because the state bypasses every text filter all the same. `applied`, `text` and
-  unlabelled spans stay silent. Fix class `agent_handoff.text_or_target_guard`: hand off as text,
+  unlabelled spans stay silent. Fix class `policy.require_text_or_guard_on_handoff`: hand off as text,
   or guard the receiver. Limits: only hosts that call the helper are seen; repeat calls on one
   span keep the riskiest, so a finding cannot say how many handoffs were unguarded; on a span
   whose attributes cannot be read, the last non-text call wins and a `text` call writes nothing.
