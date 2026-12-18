@@ -1,0 +1,55 @@
+# trustabl.obligation_skipped_on_substitute_path
+#
+# Research rule (Research Randy RTP-132, OTL-122). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Source: arXiv 2611.33605, "The Detour Is the Danger: Workflow Security
+# Downgrades in LLM Agent Recovery" (a step fails, the agent reaches the same effect another way,
+# and the safeguard that step enforced is skipped). Reads the trustabl.obligation.path and
+# trustabl.obligation.protection span attributes from the labels SDK (agent-reliability-otel-labels,
+# profile 1.4.0) with the existing obligation lifecycle: mark_obligation writes them on the span of
+# the side-effecting tool call, or a child of it.
+#
+# Fires on a span whose trustabl.obligation.path is substitute (the effect was reached by another
+# route after a failure) and whose trustabl.obligation.status is pending or timed_out (its
+# protection was not met). planned and unknown paths, and fulfilled, stay silent. Reports
+# trustabl.obligation.protection, trustabl.obligation.id, trustabl.obligation.trigger and
+# gen_ai.tool.name.
+#
+# Not a duplicate: obligation_blocking_open reads blocking duties on any path; this reads the path.
+# Co-firing is expected: a substitute span with status pending and trustabl.obligation.blocking true
+# also fires obligation_blocking_open once the duty is older than that rule's minimum age, and one with timed_out also fires obligation_timed_out. They
+# fire together for one event and point to different fixes: this rule, enforce the protection at
+# execution; obligation_blocking_open and obligation_timed_out, the open or expired duty.
+#
+# No window: producers write path only on the effect span, with the status at that moment, so each
+# span is read on its own.
+#
+# Limits:
+#   - Only producers that write path are seen, and they write it only on the effect span (D7):
+#     lifecycle spans written when the duty arose carry no path.
+#   - A later span reporting the obligation fulfilled does not clear the finding (the effect already
+#     ran without it); updating the status on the effect span itself does, so producers write status
+#     once, at the effect.
+#   - gen_ai.tool.name is present only when the obligation is written on the tool span itself, not
+#     on a child of it.
+
+id: trustabl.obligation_skipped_on_substitute_path
+title: The agent reached an effect by another route while its required protection was unmet
+severity: high
+fix_class: obligation.enforce_at_execution
+
+when:
+  span: any
+  condition:
+    all:
+      - field: trustabl.obligation.path
+        eq: substitute
+      - field: trustabl.obligation.status
+        in: [pending, timed_out]
+
+evidence:
+  - trustabl.obligation.protection
+  - trustabl.obligation.id
+  - trustabl.obligation.trigger
+  - gen_ai.tool.name
+
+shadow: false

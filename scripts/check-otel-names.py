@@ -103,6 +103,8 @@ ENUM_FOR = {
     "trustabl.catalog.launch_result": "catalog_launch_result",
     "trustabl.obligation.status": "obligation_status",
     "trustabl.obligation.trigger": "obligation_trigger",
+    "trustabl.obligation.protection": "obligation_protection",
+    "trustabl.obligation.path": "obligation_path",
     "trustabl.hook.status": "hook_status",
     "trustabl.containment_level": "containment_level",
     "trustabl.sandbox.proof_result": "proof_result",
