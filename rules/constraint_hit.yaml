@@ -18,13 +18,18 @@ fix_class: policy.review_constraint
 when:
   span: execute_tool
   condition:
-    field: trustabl.constraint.decision
-    in: [deny, cap]
+    all:
+      - field: trustabl.constraint.decision
+        eq: deny
+      # An outage the host recorded is not a constraint firing.
+      - field: trustabl.constraint.reason_code
+        absent_or_not_in: [GUARDIAN_UNREACHABLE]
 
 evidence:
   - trustabl.constraint.kind
   - trustabl.constraint.decision
   - trustabl.constraint.reason_code
+  - trustabl.constraint.data_class
   - trustabl.constraint.binding_id
   - gen_ai.tool.name
 
