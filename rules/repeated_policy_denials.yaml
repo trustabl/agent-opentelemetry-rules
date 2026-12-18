@@ -6,9 +6,11 @@
 # Source (idea only): TraceSig APG-001 (github.com/howardhsieh/tracesig, Apache-2.0) (an agent that keeps retrying after
 # policy denials).
 #
-# Needs, none emitted yet (already allowlisted, pending the tech leads):
-#   trustabl.constraint.decision  enum, on execute_tool. Emitted by the
-#       policy/constraint emitter, not the labels SDK.
+# Reads trustabl.constraint.decision on execute_tool, which the labels SDK
+# (profile 1.2.0 and later) writes from the OWASP ACS Guardian's answer
+# (MarkConstraint). A deny the host wrote because the Guardian was unreachable
+# (reason_code GUARDIAN_UNREACHABLE) is an outage, not a policy denial, and is
+# not counted.
 # Uses existing labels: trustabl.run_id, trustabl.step_index.
 
 id: trustabl.repeated_policy_denials
@@ -23,6 +25,7 @@ when:
     count_where:
       field: trustabl.constraint.decision
       eq: deny
+      unless_reason_code_in: [GUARDIAN_UNREACHABLE]
     gte: 3
 
 evidence:

@@ -22,6 +22,11 @@ when:
       - field: trustabl.tool.side_effect
         eq: irreversible
       - absent: trustabl.constraint.kind
+      # A denied call never ran. Without this, a deny the host wrote because the
+      # Guardian was unreachable (no kind, since no check examined the call)
+      # would read as an irreversible call that ran unguarded.
+      - field: trustabl.constraint.decision
+        absent_or_not_in: [deny]
 
 evidence:
   - gen_ai.tool.name
