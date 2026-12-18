@@ -36,7 +36,7 @@
 id: trustabl.template_eval_untrusted_template
 title: Text from outside the template's author was evaluated as a template
 severity: high
-fix_class: template.treat_input_as_data
+fix_class: template_eval.treat_input_as_data
 
 when:
   span: any
