@@ -40,7 +40,7 @@
 id: trustabl.trace_context_hop_not_joined
 title: Trace context was sent to a hop, but nothing in another service continued or linked the trace
 severity: low
-fix_class: trace_context.match_hop_carrier
+fix_class: instrumentation.match_hop_carrier
 
 params:
   settle_s:

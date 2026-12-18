@@ -29,7 +29,7 @@
 id: trustabl.trace_context_not_sent
 title: A call to an MCP server, integration platform or gateway carried no trace context
 severity: low
-fix_class: trace_context.propagate_at_hop
+fix_class: instrumentation.propagate_trace_context
 
 when:
   span: any
