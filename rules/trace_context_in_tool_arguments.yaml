@@ -1,0 +1,47 @@
+# trustabl.trace_context_in_tool_arguments
+#
+# Research rule (Research Randy, OTL-121). DATA, not code. Shape in ../rule-ir-schema.yaml.
+# Source: strands-agents/harness-sdk #6598 (the TypeScript McpClient puts trace context in the
+# tool's arguments, and strict servers reject the call; the fix, PR #6692, is open). Reads the
+# trustabl.trace_context.carrier span attribute from the labels SDK
+# (agent-reliability-otel-labels, profile 1.4.0): mark_trace_context writes it on the caller's
+# client span for a call to an MCP server, integration platform or gateway, observed on the
+# request as sent.
+#
+# Fires on a span whose trustabl.trace_context.carrier is tool_arguments: the tool received an
+# argument it never declared. A strict-schema server rejects the call; a lenient one passes the
+# context to the tool. Reports trustabl.trace_context.hop, mcp.method.name, gen_ai.tool.name and
+# server.address.
+#
+# Fix: carry the context in params._meta (MCP) or in a header.
+#
+# Active (amended PM decision 4): the value is an observed fact written by our own helper, so the
+# rule ships active even though no producer is wired yet; it cannot fire until one is.
+#
+# Not a duplicate: trace_context_not_sent covers none and trace_context_hop_not_joined covers the
+# sent carriers, so the three never fire together.
+#
+# Limits:
+#   - Only callers that call the helper (mark_trace_context / markTraceContext /
+#     MarkTraceContext) are seen.
+#   - A tool that deliberately declares a traceparent argument would be reported. That is rare,
+#     and medium stands.
+
+id: trustabl.trace_context_in_tool_arguments
+title: A tool call carried trace context inside the tool's arguments
+severity: medium
+fix_class: instrumentation.use_protocol_carrier
+
+when:
+  span: any
+  condition:
+    field: trustabl.trace_context.carrier
+    eq: tool_arguments
+
+evidence:
+  - trustabl.trace_context.hop
+  - mcp.method.name
+  - gen_ai.tool.name
+  - server.address
+
+shadow: false

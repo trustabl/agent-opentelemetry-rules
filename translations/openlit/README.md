@@ -138,7 +138,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries and the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`) were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries, the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`) and the three OTL-121 trace-context queries were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -395,6 +395,43 @@ One query from Research Randy RTP-132 (OTL-122). The rule file is in
   `planned` and `unknown` paths, no path, no status, unlabelled, outside the lookback), and edge
   strings: `SUBSTITUTE`, ` substitute` and an empty path, `PENDING`, `timed_out ` and an empty
   status, all silent.
+
+## OTL-121 queries (trace context at a hop)
+
+Three queries, one SQL file each, from Research Randy (OTL-121). Rule files are in
+[`../../rules/`](../../rules/). All three read the trace-context span attributes from
+`SpanAttributes` (labels profile 1.4.0). `trace_context_not_sent` and
+`trace_context_hop_not_joined` are shadow: their first line says `(SHADOW)` and their header says
+why.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `trace_context_in_tool_arguments` | [`trace_context_in_tool_arguments.sql`](trace_context_in_tool_arguments.sql) | no |
+| `trace_context_not_sent` | [`trace_context_not_sent.sql`](trace_context_not_sent.sql) | yes |
+| `trace_context_hop_not_joined` | [`trace_context_hop_not_joined.sql`](trace_context_hop_not_joined.sql) | yes |
+
+- `trace_context_in_tool_arguments` and `trace_context_not_sent` return one row per matching span
+  with its `hop`, `mcp_method`, `tool_name` and `server_address`, the rules' evidence; they match
+  `trustabl.trace_context.carrier` = `tool_arguments` and = `none`. A missing value comes back
+  empty.
+- `trace_context_hop_not_joined` returns `hop`, `carrier`, `mcp_method` and `server_address`. Its
+  candidates are spans with a sent carrier (`mcp_meta`, `http_header`, `vendor_header`) that ended
+  (`Timestamp` + `Duration`) at least `settle_s` ago. A recursive CTE walks `ParentSpanId`
+  downward, each step filtered by the candidates' `TraceId` and the lookback; a candidate is
+  joined when a descendant has a non-empty `service.name` different from its own, or when a span
+  of another service links to it (`Links.TraceId` and `Links.SpanId` both match).
+- Parameters on its WITH line: `lookback_s` (86400), `max_depth` (32) and `settle_s` (300).
+- Test: `python3 translations/openlit/tests/run_otl_121_trace_context_queries.py` covers fire,
+  silent and edge cases. `trace_context_in_tool_arguments` fires on `tool_arguments` for every hop
+  and with no hop written; `trace_context_not_sent` on `none`; `trace_context_hop_not_joined` on no
+  descendant, descendants only in the caller's service, the hop's span in a new trace with no
+  link, and a link only from the caller's own service. Silent: the other carriers (a `b3` header is
+  `http_header`), unlabelled spans, spans outside the lookback, edge strings (`TOOL_ARGUMENTS`,
+  ` tool_arguments`, empty, `NONE`), a child or grandchild in another service, a linking span in
+  another service and trace, a caller with no `service.name` whose child has one, `none` and
+  `tool_arguments` for the join rule, and spans younger than `settle_s` counted from their end
+  (one that started 600 s ago and ran 400 s is not judged yet). Span ids repeat across traces on
+  purpose, so a match by span id alone would report the wrong case.
 
 ## Event conditions and names
 

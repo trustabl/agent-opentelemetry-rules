@@ -1,0 +1,46 @@
+# trustabl.trace_context_not_sent
+#
+# Research rule (Research Randy, OTL-121). DATA, not code. Shape in ../rule-ir-schema.yaml.
+# Source: traceloop/openllmetry #4809 (ping and tools/list sent with params=None drop the trace
+# context). Reads the trustabl.trace_context.carrier span attribute from the labels SDK
+# (agent-reliability-otel-labels, profile 1.4.0): mark_trace_context writes it on the caller's
+# client span for a call to an MCP server, integration platform or gateway, observed on the
+# request as sent.
+#
+# Fires on a span whose trustabl.trace_context.carrier is none: the request carried no trace
+# context, so the hop cannot join the caller's trace. A request that carries only baggage or only
+# tracestate is none. Reports trustabl.trace_context.hop, mcp.method.name, gen_ai.tool.name and
+# server.address.
+#
+# Non-W3C propagation headers (b3, uber-trace-id, x-datadog-*, X-Amzn-Trace-Id) are http_header,
+# not none, so a gateway such as Kong that propagates them never fires this.
+#
+# Shadow: MCP SEP-414's security note says "Trace context in _meta may include correlation IDs.
+# Implementations should follow existing data-handling guidance appropriate to their
+# environment." Our reading: a caller may deliberately send nothing to an untrusted hop, so none
+# has a benign reading. Promote once shadow data shows a deliberate none is rare.
+#
+# Not a duplicate: trace_context_in_tool_arguments covers tool_arguments and
+# trace_context_hop_not_joined covers the sent carriers, so the three never fire together.
+#
+# Limits: only callers that call the helper (mark_trace_context / markTraceContext /
+# MarkTraceContext) are seen.
+
+id: trustabl.trace_context_not_sent
+title: A call to an MCP server, integration platform or gateway carried no trace context
+severity: low
+fix_class: instrumentation.propagate_trace_context
+
+when:
+  span: any
+  condition:
+    field: trustabl.trace_context.carrier
+    eq: none
+
+evidence:
+  - trustabl.trace_context.hop
+  - mcp.method.name
+  - gen_ai.tool.name
+  - server.address
+
+shadow: true   # none can be deliberate (see header)

@@ -134,6 +134,9 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `egress_tls_retry_unverified` | works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
 | `egress_tls_unverified` | shadow; works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
 | `obligation_skipped_on_substitute_path` | works once a producer calls `mark_obligation` with `path` on the effect span (labels profile 1.4.0); no producer does yet | yes |
+| `trace_context_in_tool_arguments` | works once a caller calls `mark_trace_context` (labels profile 1.4.0); no producer does yet | yes |
+| `trace_context_not_sent` | shadow; works once a caller calls `mark_trace_context` (labels profile 1.4.0) | yes |
+| `trace_context_hop_not_joined` | shadow; OpenLIT query only (the evaluator cannot walk descendants or read links yet) | yes |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -501,6 +504,53 @@ the likely one), so until then the rule sees only workflows instrumented by hand
 
 An OpenLIT query and a chdb runner
 (`translations/openlit/tests/run_otl_122_obligation_path_queries.py`, with fire, silent and edge
+cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
+## OTL-121: trace context at a hop
+
+Three rules from Research Randy (OTL-121). They read two span attributes that the labels SDK writes
+from profile 1.4.0 (`mark_trace_context` / `markTraceContext` / `MarkTraceContext`, on the caller's
+client span for a call to an MCP server, integration platform or gateway, observed on the request
+as sent): `trustabl.trace_context.hop` (`mcp_server`, `integration_platform`, `gateway` or
+`other`) and `trustabl.trace_context.carrier` (`mcp_meta`, `http_header`, `vendor_header`,
+`tool_arguments` or `none`, defined by place, not format). Both are listed in
+`attribute-profile.yaml`, in their own `trace_context` section. Whether the hop joined the trace is
+not a label: it is read from the trace.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `trace_context_in_tool_arguments` | medium | strands-agents/harness-sdk#6598 | no |
+| `trace_context_not_sent` | low | traceloop/openllmetry#4809 | yes |
+| `trace_context_hop_not_joined` | low | Workato OpenTelemetry docs | yes |
+
+- `trace_context_in_tool_arguments`: a span has `trustabl.trace_context.carrier` of
+  `tool_arguments`: the caller put the trace context inside the tool call's arguments, so the tool
+  got an argument it never declared. A strict-schema server rejects the call; a lenient one passes
+  the context to the tool. Fix: carry it in `params._meta` (MCP) or in a header. Active: the value
+  is an observed fact written by our own helper. Limit: a tool that deliberately declares a
+  `traceparent` argument would be reported (rare). Reports `trustabl.trace_context.hop`,
+  `mcp.method.name`, `gen_ai.tool.name` and `server.address`.
+- `trace_context_not_sent` (shadow): a span has `trustabl.trace_context.carrier` of `none`.
+  Shadow because MCP SEP-414's security note leaves the choice to the environment, and a caller
+  may withhold context from an untrusted hop on purpose. Non-W3C propagation headers (`b3`,
+  `X-Amzn-Trace-Id`, ...) are `http_header`, so they never fire it. Promote once shadow data shows
+  a deliberate `none` is rare. Same evidence as above.
+- `trace_context_hop_not_joined` (shadow, OpenLIT only): a span has a sent carrier (`mcp_meta`,
+  `http_header` or `vendor_header`), and no span of another service (`service.name`) below it in
+  the same trace, nor one in another service that links to it, judged `settle_s` (300) after the
+  span ends. It introduces the `no_descendant` condition (`rule-ir-schema.yaml`,
+  `otl_121_additions`). Shadow because the hop may export elsewhere, be sampled out, or arrive
+  late. Limit: a hop that runs in-process or under the caller's own `service.name` is reported;
+  a deployment can switch to `service.instance.id`. Promotion needs the evaluator predicate and a
+  signal that the hop reports to this store. Reports `trustabl.trace_context.hop`,
+  `trustabl.trace_context.carrier`, `mcp.method.name` and `server.address`.
+
+Not a duplicate: A and B cover `tool_arguments` and `none`, C excludes both, so the three never
+fire together. No producer writes these labels yet (an MCP-client instrumentor is the realistic
+one), so until then the rules see only callers that label by hand.
+
+OpenLIT queries and a chdb runner
+(`translations/openlit/tests/run_otl_121_trace_context_queries.py`, with fire, silent and edge
 cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
 
 ## OTEL-A: write after the budget said stop
