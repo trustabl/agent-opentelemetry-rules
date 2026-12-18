@@ -27,7 +27,7 @@ data so any observability backend can evaluate it against live agent trace data.
   `tool_loop`, `retry_storm`, `policy_absent`, `policy_drift`,
   `contract_drift`, `irreversible_unguarded`, `constraint_hit` (shadow),
   `false_idempotent`, `handoff_unbound`, `instrumentation_degraded`,
-  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered`;
+  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered` (shadow);
   and twelve P1 rules (five active, seven shadow), listed in the P1 table below.
 - [`translations/`](translations/) — worked translations of the rules into
   vendor-native formats. Confidence varies by backend — see each subdirectory's
@@ -53,8 +53,8 @@ data so any observability backend can evaluate it against live agent trace data.
     `instrumentation_degraded`, `dspm_unbound` and `policy_drift`, plus the five active
     P1 rules (`goal_abandonment`, `premature_termination`, `no_progress`,
     `empty_retrieval_answered`, `tool_avoidance`).
-    `tool_loop` uses an exact call-count window via `row_number()` — closer to
-    the rule's intent than the time-window approximation in the Grafana/Datadog
+    `tool_loop` uses an exact call-count window (every 5 consecutive calls of the run, from `row_number()`
+    positions) — closer to the rule's intent than the time-window approximation in the Grafana/Datadog
     packs.
 - [`scripts/`](scripts/) — `create-datadog-monitor.py` posts the `tool_loop` monitor JSON
   ([`translations/datadog/monitor.json`](translations/datadog/monitor.json)) to the Datadog
@@ -79,14 +79,17 @@ following the shape defined in [`rule-ir-schema.yaml`](rule-ir-schema.yaml):
 | [`handoff_unbound`](rules/handoff_unbound.yaml) | high | `policy.require_bundle_on_handoff` | no |
 | [`instrumentation_degraded`](rules/instrumentation_degraded.yaml) | medium | `instrumentation.add_emitter` | no |
 | [`dspm_unbound`](rules/dspm_unbound.yaml) | high | `policy.require_bundle` | no |
-| [`denied_then_answered`](rules/denied_then_answered.yaml) | high | `policy.require_constraint` | no |
+| [`denied_then_answered`](rules/denied_then_answered.yaml) | high | `policy.require_constraint` | **yes** |
 
 `constraint_hit` is shadow-only: constraint fires are expected behavior, not a
 defect — the rule surfaces them for trend analysis without paging anyone.
+`denied_then_answered` is shadow until Guard writes `trustabl.constraint.data_class`:
+until then it cannot tell a deny that a later allowed call resolved from one that was
+never resolved (see its Limits).
 
 The Grafana, Datadog, Langfuse, Dunetrace, Phoenix and LangSmith packs translate
 `tool_loop` only. The Grafana mapping table describes `tool_loop`; the other rules do not
-follow it. The OpenLIT pack covers eight rules (see above), each with its own reading
+follow it. The OpenLIT pack covers nine rules (see above), each with its own reading
 documented in its SQL header.
 
 ## Names
@@ -95,12 +98,13 @@ Attribute and event names follow the labels spec (`spec/keys.json` in
 `agent-reliability-otel-labels`); `scripts/check-otel-names.py` enforces it. Contract identity
 is `trustabl.contract_id` and `trustabl.contract_hash`: the spec reserves both as **resource**
 attributes that the deployment sets through `OTEL_RESOURCE_ATTRIBUTES`; the SDK does not write
-them. `trustabl.constraint.decision`, `.kind` and `.reason_code` are in the spec (profile
-1.2.0) and `trustabl.constraint.data_class` since profile 1.3.0: the SDK writes them on
-`execute_tool` with `MarkConstraint`, copied from the OWASP ACS Guardian's answer.
-`trustabl.contract.version` and the other `trustabl.constraint.*` names (`binding_id`,
-`sha256`) are not in the spec and are allowlisted in `scripts/otel-names-allowlist.txt` until
-the tech leads decide them. Event
+them. `trustabl.constraint.decision`, `.kind`, `.reason_code` (profile 1.2.0) and
+`.data_class` (profile 1.3.0) are in the spec: the SDK writes them on `execute_tool` with
+`MarkConstraint`, copied from the OWASP ACS Guardian's answer. The data class uses Trustabl
+Guard DSPM's classes (`pii`, `phi`, `payment_card`, `credentials`, `confidential`,
+`financial`). `trustabl.contract.version` and the other `trustabl.constraint.*` names
+(`binding_id`, `sha256`) are not in the spec and are allowlisted in
+`scripts/otel-names-allowlist.txt` until the tech leads decide them. Event
 conditions (`absent_binding_type`, `absent_event`, `value_drift` per key) are defined in
 `rule-ir-schema.yaml`.
 
@@ -120,9 +124,9 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `dspm_unbound` | works | yes |
 | `policy_drift` | works | yes |
 | `contract_drift` | needs deployment to set the resource attributes | no |
-| `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged | no |
-| `constraint_hit` | decision written by the SDK; reads `deny` and `cap`, and the SDK never writes `cap` | no |
-| `denied_then_answered` | decision written by the SDK, `exit_reason` by `mark_run_end`; `trustabl.constraint.data_class` is not written | no |
+| `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged. A denied call never ran and is not read | no |
+| `constraint_hit` | decision written by the SDK; reads `deny`, skipping the host's `GUARDIAN_UNREACHABLE` outages | no |
+| `denied_then_answered` | decision and data class written by the SDK, `exit_reason` by `mark_run_end`; Guard does not classify a call's data yet, so every deny counts (shadow) | yes |
 | `agent_output_raw_html` | works once the host calls `mark_render` (labels profile 1.4.0) | yes |
 | `agent_link_unchecked_scheme` | works once the host calls `mark_render` with `link_scheme` (labels profile 1.4.0) | yes |
 | `template_eval_second_pass` | works once the host calls `mark_template_eval` and writes the field's total passes (labels profile 1.4.0) | yes |
@@ -162,7 +166,7 @@ are listed in [`scripts/otel-names-allowlist.txt`](scripts/otel-names-allowlist.
 | [`agent_edits_own_config`](rules/agent_edits_own_config.yaml) | critical | `policy.protect_agent_config` | **yes** |
 | [`delegation_trust_escalation`](rules/delegation_trust_escalation.yaml) | high | `policy.narrow_delegation` | **yes** |
 
-That makes 24 rules, 8 of them shadow (the 7 above and `constraint_hit`).
+That makes 24 rules, 9 of them shadow (the 7 above, `constraint_hit` and `denied_then_answered`).
 
 ## Stop Everywhere rules
 
@@ -608,6 +612,51 @@ addition is the sequence ordering key `later_start_than_first` in `rule-ir-schem
 in the rule header. The OpenLIT query was run in chdb with fire, silent and edge cases
 (`translations/openlit/tests/run_budget_stop_queries.py`). Not run against a live OpenLIT or a real
 SDK trace.
+
+## OTEL-B: research feed 2026-12-08 to 2026-12-10
+
+Six new rules and one revision, built from seven research-sheet rows. Every name is a standard
+OpenTelemetry name or a label already in the labels spec; no `trustabl.*` key was added and the labels
+spec was not touched. Sources, quotes and limits are in each rule header.
+
+| Rule | Severity | Fix class | Shadow |
+|---|---|---|---|
+| [`cut_short_generation_answered`](rules/cut_short_generation_answered.yaml) | medium | `agent.handle_truncated_generation` | no |
+| [`credential_in_span_identity`](rules/credential_in_span_identity.yaml) | medium | `telemetry.redact_identifiers` | no |
+| [`tool_egress_internal_address`](rules/tool_egress_internal_address.yaml) | high | `tool.block_internal_egress` | no |
+| [`usage_breakdown_exceeds_total`](rules/usage_breakdown_exceeds_total.yaml) | low | `instrumentation.fix_usage_tokens` | no |
+| [`approval_timeout_then_executed`](rules/approval_timeout_then_executed.yaml) | high | `obligation.fail_closed_on_timeout` | yes |
+| [`server_tool_call_ungoverned`](rules/server_tool_call_ungoverned.yaml) | medium | `policy.cover_server_tools` | no |
+
+- `cut_short_generation_answered`: a final answer whose last inference span ended with `length`,
+  `interrupted`, `error` or `content_filter` in `gen_ai.response.finish_reasons`.
+- `credential_in_span_identity`: URL userinfo, a credential query parameter or a token-like final path
+  segment in a span name, `url.full` or `server.address`. The evidence never copies the value.
+- `tool_egress_internal_address`: an HTTP client span under an `execute_tool` span whose
+  `network.peer.address` is loopback, link-local (cloud metadata), private or unique-local.
+- `usage_breakdown_exceeds_total`: cache read plus cache write input tokens larger than
+  `gen_ai.usage.input_tokens`.
+- `approval_timeout_then_executed` (shadow): a blocking obligation timed out and a later tool span with
+  the same `trustabl.obligation.id` ran without error. Shadow because nothing writes that id on the
+  gated tool span; the fix needs no new key.
+- `server_tool_call_ungoverned`: a `server_tool_call` part in `gen_ai.output.messages` in a trace that
+  binds a tool policy or a HITL gate. Needs content capture.
+
+**Revision: `tool_loop` and `no_progress`.** The window slides over the whole run in `step_index`
+order instead of reading only the last 5 (last 3) calls, so a loop the agent later broke out of fires
+(Dunetrace v0.6.1). The thresholds and what counts as a loop are unchanged. The rule reports the
+`step_index` of the last call of the latest qualifying window. The OpenLIT queries, the Phoenix
+evaluator and the Dunetrace adapter were updated; the Grafana and Datadog packs are time-window
+approximations evaluated continuously, the Langfuse pack is a score config whose condition is a
+comment (documentation for whoever posts the score, not an executable filter) and the LangSmith pack
+is a manual saved filter that narrows candidate runs; all four only had their window name and notes
+updated. One existing test case (`tl_window_out`, a loop outside the last 5 calls) asserted the old
+behavior and now expects a hit.
+
+IR additions are listed in `rule-ir-schema.yaml` under `otel_b_additions`. The OpenLIT queries were run
+in chdb with fire, silent and edge cases (`translations/openlit/tests/run_otel_batch_b_queries.py`, and
+the tool_loop and no_progress cases in `run_core_queries.py` and `run_queries.py`). Not run against a
+live OpenLIT or a real SDK trace.
 
 ## Status
 
