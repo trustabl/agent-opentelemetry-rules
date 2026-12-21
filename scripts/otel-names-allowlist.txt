@@ -11,6 +11,8 @@ trustabl.decision            # collection section 4.2 sample alert only; no sect
 trustabl.tool.destination_grounded   # proposed for ungrounded_destination, not emitted yet
 trustabl.tool.data_class             # proposed for sensitive_read_external_send, not emitted yet
 trustabl.tool.egress                 # proposed for sensitive_read_external_send and denied_then_allowed_sink, not emitted yet
+trustabl.egress.credential           # proposed OTL-029, named in egress_tls_unverified's promotion note, not emitted yet
+trustabl.egress.redirect             # proposed OTL-029, named in egress_tls_unverified's promotion note, not emitted yet
 trustabl.tool.output_trust           # proposed for untrusted_input_privileged_call, not emitted yet
 trustabl.tool.target_class           # proposed for agent_edits_own_config, not emitted yet
 trustabl.agent.granted_tools_count   # proposed for delegation_trust_escalation, not emitted yet

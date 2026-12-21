@@ -128,6 +128,17 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged. A denied call never ran and is not read | no |
 | `constraint_hit` | decision written by the SDK; reads `deny`, skipping the host's `GUARDIAN_UNREACHABLE` outages | no |
 | `denied_then_answered` | decision and data class written by the SDK, `exit_reason` by `mark_run_end`; the data class comes from Guard when the host names the call's data assets, and a deny with none counts | yes |
+| `agent_output_raw_html` | works once the host calls `mark_render` (labels profile 1.4.0) | yes |
+| `agent_link_unchecked_scheme` | works once the host calls `mark_render` with `link_scheme` (labels profile 1.4.0) | yes |
+| `template_eval_second_pass` | works once the host calls `mark_template_eval` and writes the field's total passes (labels profile 1.4.0) | yes |
+| `template_eval_untrusted_template` | shadow; works once the host calls `mark_template_eval` (labels profile 1.4.0) | yes |
+| `egress_tls_retry_unverified` | works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
+| `egress_tls_unverified` | shadow; works once the host calls `mark_egress_tls` (labels profile 1.4.0) | yes |
+| `obligation_skipped_on_substitute_path` | works once a producer calls `mark_obligation` with `path` on the effect span (labels profile 1.4.0); no producer does yet | yes |
+| `trace_context_in_tool_arguments` | works once a caller calls `mark_trace_context` (labels profile 1.4.0); no producer does yet | yes |
+| `trace_context_not_sent` | shadow; works once a caller calls `mark_trace_context` (labels profile 1.4.0) | yes |
+| `trace_context_hop_not_joined` | shadow; OpenLIT query only (the evaluator cannot walk descendants or read links yet) | yes |
+| `agent_handoff_latent_unguarded` | shadow; works once the receiving host calls `mark_agent_handoff` (labels profile 1.4.0); no producer does yet | yes |
 
 What each rule catches and whether it works today:
 [`docs/rule-business-value.md`](docs/rule-business-value.md).
@@ -362,6 +373,223 @@ Two conditions were added to `rule-ir-schema.yaml`: `has_event` and `has_ancesto
 and a chdb runner (`translations/openlit/tests/run_research_rules_2026_12_07_queries.py`, with
 fire, silent and edge cases, including a remote-parent case that must stay silent) are in
 `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
+## OTL-124: agent output display
+
+Two rules from Research Randy SCOPE-073 (OTL-124). Both read the `trustabl.render` span event that
+the labels SDK writes from profile 1.4.0 (`mark_render` / `markRender` / `MarkRender`, one event
+per time model, agent or tool output is shown to a person). Both are active. The event and its five
+attributes are listed in `attribute-profile.yaml`; the rules use the existing `has_event` condition.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `agent_output_raw_html` | high | SiYuan GHSA-3rvg-qxwg-f3c6 | no |
+| `agent_link_unchecked_scheme` | high | Coder GHSA-5wcx-v9qj-4gj6 | no |
+
+- `agent_output_raw_html`: a span has a `trustabl.render` event with `trustabl.render.mode =
+  raw_html`. Origin is not filtered (every origin is untrusted). Reports surface, origin and
+  renderer privilege; severity stays high with `node_integration`, which is shown as evidence.
+  Limit: only hosts that call the helper are seen, and a display with no recording span leaves
+  nothing.
+- `agent_link_unchecked_scheme`: a span has a `trustabl.render` event with
+  `trustabl.render.link_scheme = unchecked`, on any surface. `allowlisted` and `none` (links shown
+  inert) stay silent. Reports surface, origin and renderer privilege. Limit: as above, and an
+  event without `link_scheme` (unknown) is not seen.
+
+OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_124_render_queries.py`, with
+fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or a
+real SDK trace.
+
+## OTL-125: template evaluation
+
+Two rules from Research Randy SCOPE-074 (OTL-125). Both read the `template_eval` span attributes
+that the labels SDK writes from profile 1.4.0 (`mark_template_eval` / `markTemplateEval` /
+`MarkTemplateEval`, on the span of the task or tool that rendered a template field). The four
+attributes are listed in `attribute-profile.yaml`; the rules use `field` with `gte` and `in`.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `template_eval_second_pass` | high | CVE-2026-120353 / Airflow PR #76244 | no |
+| `template_eval_untrusted_template` | high | CVE-2026-120353 / Airflow PR #76244 | yes |
+
+- `template_eval_second_pass`: a span has `trustabl.template_eval.render_passes` of 2 or more:
+  values already filled in were evaluated again as a template. Reports origin, renderer, whether
+  secrets were reachable and the pass count. Limit: only hosts that call the helper are seen, and
+  producers must write the field's total passes (a component re-rendering a rendered field writes
+  the earlier count + 1); one pass per component hides the second pass.
+- `template_eval_untrusted_template` (shadow): a span has `trustabl.template_eval.input_origin`
+  of `run_conf`, `external_content`, `model_output`, `tool_output` or `mixed`: text from outside
+  the template's author was evaluated as a template. `operator` stays silent. `input_origin` is
+  where the template text came from, not the values it inserts. Reports origin, renderer and
+  whether secrets were reachable. Shadow because a component rendering text another component
+  built at run time cannot tell it from a constant template and writes `mixed`. Limit: a merged
+  span reports `mixed`, so a finding cannot say which field was outside text.
+
+A span with both defects fires both rules (two fixes). Neither reads `trustabl.template.id`, which
+names the Parameterized Template an agent was bound from.
+
+OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_125_template_eval_queries.py`,
+with fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or
+a real SDK trace.
+
+## OTL-126: client TLS posture
+
+Two rules from Research Randy SCOPE-075 (OTL-126). Both read the egress TLS span attributes that
+the labels SDK writes from profile 1.4.0 (`mark_egress_tls` / `markEgressTls` / `MarkEgressTLS`,
+on the client span of a model or tool request). The two attributes are listed in
+`attribute-profile.yaml`; the rules use `field` with `eq` and `in`. Both report
+`trustabl.egress.tls_verify`, `server.address` (the host) and `gen_ai.provider.name`.
+
+| Rule | Severity | Source | Shadow | Static rule |
+|------|----------|--------|--------|-------------|
+| `egress_tls_retry_unverified` | high | nanobot GHSA-mxwj-93g9-cc5r | no | AGSRV-004 |
+| `egress_tls_unverified` | medium | nanobot GHSA-mxwj-93g9-cc5r | yes | none |
+
+- `egress_tls_retry_unverified`: a span has `trustabl.egress.tls_downgrade` of
+  `retry_unverified`: a retry of the request dropped TLS verification. Wrong whatever the request
+  carried. `maps_to_static: AGSRV-004` points at the scanner rule for the same bug in source code.
+  Limit: the helper sets `retry_unverified` by itself only when the span's posture so far is
+  verified (`full` or `custom_ca`) and this call is `off`; otherwise only when the caller marks
+  it. The span keeps no call history, so once an unverified posture is recorded a later `off` is
+  not a new downgrade, and a later `not_tls` (a different URL) is not detected. A retry on a new
+  client span is not joined to the first attempt.
+- `egress_tls_unverified` (shadow): a span has `trustabl.egress.tls_verify` of `off` (certificate
+  not checked) or `not_tls` (plain HTTP); `full` and `custom_ca` stay silent. Shadow because an
+  unverified connection is clearly a finding only when a credential rode on it, and no label says
+  so yet: a local model server on `http://localhost` is reported too. Limit: repeat calls on one
+  span keep the weakest posture, so a finding cannot say how many calls were unverified.
+
+A downgraded span fires both rules (two fixes: fail closed on a TLS error, and verify always).
+Only hosts that call the helper are seen.
+
+Follow-up: when OTL-029 adds `trustabl.egress.credential`, `egress_tls_unverified` becomes active,
+joined to that label (credential not `none`); the join's shape (span field or effect event) follows
+OTL-029's final placement.
+
+OpenLIT queries and a chdb runner (`translations/openlit/tests/run_otl_126_egress_tls_queries.py`,
+with fire, silent and edge cases) are in `translations/openlit/`. Not run against a live OpenLIT or
+a real SDK trace.
+
+## OTL-122: protections on a substitute path
+
+One rule from Research Randy RTP-132 (OTL-122). It reads two span attributes that the labels SDK
+writes from profile 1.4.0 with the existing obligation lifecycle (`mark_obligation` /
+`markObligation` / `MarkObligation`, on the span of the side-effecting tool call or a child of it):
+`trustabl.obligation.protection` (the safeguard the duty requires before its effect) and
+`trustabl.obligation.path` (`planned`, `substitute` or `unknown`). Both are listed in
+`attribute-profile.yaml`, in their own `obligation_path` section; the rule uses `all` of `field`
+with `eq` and `in`. It reports `trustabl.obligation.protection`, `trustabl.obligation.id`,
+`trustabl.obligation.trigger` and `gen_ai.tool.name`.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `obligation_skipped_on_substitute_path` | high | arXiv 2611.33605 | no |
+
+- `obligation_skipped_on_substitute_path`: a span has `trustabl.obligation.path` of `substitute`
+  (the effect was reached by another route after a failure) and `trustabl.obligation.status` of
+  `pending` or `timed_out` (its protection was not met). `planned` and `unknown` paths, and
+  `fulfilled`, stay silent. No window: producers write `path` only on the effect span, with the
+  status at that moment. Limits: only producers that write `path` are seen, and only on the effect
+  span; a later span reporting the obligation fulfilled does not clear the finding (the effect
+  already ran without it), while updating the status on the effect span itself does, so producers
+  write status once, at the effect; `gen_ai.tool.name` is there only when the obligation is written
+  on the tool span itself, not on a child of it.
+
+Not a duplicate: `obligation_blocking_open` reads blocking duties on any path; this rule reads the
+path. Co-firing is expected: a substitute span with status `pending` and
+`trustabl.obligation.blocking` `true` also fires `obligation_blocking_open` once the duty is older
+than that rule's minimum age, and one with
+`timed_out` also fires `obligation_timed_out`. The rules fire together for one event and point to
+different fixes: this rule, enforce the protection at execution; `obligation_blocking_open` and
+`obligation_timed_out`, the open or expired duty. No producer writes `path` yet (the Console gateway or the agent framework's tool wrapper is
+the likely one), so until then the rule sees only workflows instrumented by hand.
+
+An OpenLIT query and a chdb runner
+(`translations/openlit/tests/run_otl_122_obligation_path_queries.py`, with fire, silent and edge
+cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
+## OTL-121: trace context at a hop
+
+Three rules from Research Randy (OTL-121). They read two span attributes that the labels SDK writes
+from profile 1.4.0 (`mark_trace_context` / `markTraceContext` / `MarkTraceContext`, on the caller's
+client span for a call to an MCP server, integration platform or gateway, observed on the request
+as sent): `trustabl.trace_context.hop` (`mcp_server`, `integration_platform`, `gateway` or
+`other`) and `trustabl.trace_context.carrier` (`mcp_meta`, `http_header`, `vendor_header`,
+`tool_arguments` or `none`, defined by place, not format). Both are listed in
+`attribute-profile.yaml`, in their own `trace_context` section. Whether the hop joined the trace is
+not a label: it is read from the trace.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `trace_context_in_tool_arguments` | medium | strands-agents/harness-sdk#6598 | no |
+| `trace_context_not_sent` | low | traceloop/openllmetry#4809 | yes |
+| `trace_context_hop_not_joined` | low | Workato OpenTelemetry docs | yes |
+
+- `trace_context_in_tool_arguments`: a span has `trustabl.trace_context.carrier` of
+  `tool_arguments`: the caller put the trace context inside the tool call's arguments, so the tool
+  got an argument it never declared. A strict-schema server rejects the call; a lenient one passes
+  the context to the tool. Fix: carry it in `params._meta` (MCP) or in a header. Active: the value
+  is an observed fact written by our own helper. Limit: a tool that deliberately declares a
+  `traceparent` argument would be reported (rare). Reports `trustabl.trace_context.hop`,
+  `mcp.method.name`, `gen_ai.tool.name` and `server.address`.
+- `trace_context_not_sent` (shadow): a span has `trustabl.trace_context.carrier` of `none`.
+  Shadow because MCP SEP-414's security note leaves the choice to the environment, and a caller
+  may withhold context from an untrusted hop on purpose. Non-W3C propagation headers (`b3`,
+  `X-Amzn-Trace-Id`, ...) are `http_header`, so they never fire it. Promote once shadow data shows
+  a deliberate `none` is rare. Same evidence as above.
+- `trace_context_hop_not_joined` (shadow, OpenLIT only): a span has a sent carrier (`mcp_meta`,
+  `http_header` or `vendor_header`), and no span of another service (`service.name`) below it in
+  the same trace, nor one in another service that links to it, judged `settle_s` (300) after the
+  span ends. It introduces the `no_descendant` condition (`rule-ir-schema.yaml`,
+  `otl_121_additions`). Shadow because the hop may export elsewhere, be sampled out, or arrive
+  late. Limit: a hop that runs in-process or under the caller's own `service.name` is reported;
+  a deployment can switch to `service.instance.id`. Promotion needs the evaluator predicate and a
+  signal that the hop reports to this store. Reports `trustabl.trace_context.hop`,
+  `trustabl.trace_context.carrier`, `mcp.method.name` and `server.address`.
+
+Not a duplicate: A and B cover `tool_arguments` and `none`, C excludes both, so the three never
+fire together. No producer writes these labels yet (an MCP-client instrumentor is the realistic
+one), so until then the rules see only callers that label by hand.
+
+OpenLIT queries and a chdb runner
+(`translations/openlit/tests/run_otl_121_trace_context_queries.py`, with fire, silent and edge
+cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
+
+## OTL-123: latent handoff between agents
+
+One shadow rule from Research Randy RTP-133 (OTL-123). It reads three span attributes that the
+labels SDK writes from profile 1.4.0 (`mark_agent_handoff` / `markAgentHandoff` /
+`MarkAgentHandoff`, called by the receiving host on the receiving agent's span when it takes
+handed-over context in): `trustabl.agent_handoff.medium` (`text`, `kv_cache`, `hidden_state` or
+`other`), `trustabl.agent_handoff.mapper` (`none`, `pinned` or `unpinned`) and
+`trustabl.agent_handoff.target_guard` (`applied` or `none`). All three are listed in
+`attribute-profile.yaml`, in their own `agent_handoff` section; the rule uses `all` of `field`
+with `in` and `eq`. It reports `trustabl.agent_handoff.medium`, `trustabl.agent_handoff.mapper`,
+`trustabl.handoff_id`, `gen_ai.agent.name` and `gen_ai.request.model`.
+
+| Rule | Severity | Source | Shadow |
+|------|----------|--------|--------|
+| `agent_handoff_latent_unguarded` | high | arXiv 2611.34278 | yes |
+
+- `agent_handoff_latent_unguarded` (shadow): a span has a `medium` of `kv_cache`, `hidden_state`
+  or `other` and a `target_guard` of `none`: the context arrived as model state and nothing
+  checked it on the receiving side. `mapper` is evidence, not a condition; `none` (same model)
+  still fires, because the state bypasses every text filter all the same. `applied`, `text` and
+  unlabelled spans stay silent. Fix class `policy.require_text_or_guard_on_handoff`: hand off as text,
+  or guard the receiver. Limits: only hosts that call the helper are seen; repeat calls on one
+  span keep the riskiest, so a finding cannot say how many handoffs were unguarded; on a span
+  whose attributes cannot be read, the last non-text call wins and a `text` call writes nothing.
+
+Not a duplicate: `handoff_unbound` asks whether the receiving agent carries a policy binding; this
+rule asks how its context arrived. Both can fire on one span, with different fixes.
+
+Shadow because the threat rests on one paper and the paper's guard is not released code. The
+rule's header names the promotion bar: a second independent source, a released receiver-side
+guard, and a reviewed true positive from a shadow run on a real producer's traces.
+
+An OpenLIT query and a chdb runner
+(`translations/openlit/tests/run_otl_123_agent_handoff_queries.py`, with fire, silent and edge
+cases) are in `translations/openlit/`. Not run against a live OpenLIT or a real SDK trace.
 
 ## OTEL-A: write after the budget said stop
 

@@ -1,0 +1,52 @@
+# trustabl.template_eval_untrusted_template
+#
+# Research rule (Research Randy SCOPE-074, OTL-125). DATA, not code. Shape in
+# ../rule-ir-schema.yaml. Sources: CVE-2026-120353 (NVD 9.8 Critical) and apache/airflow PR #76244
+# (text from a support ticket reached a Jinja template engine as template text, so a crafted
+# ticket could run code and read connections and variables). Reads the
+# trustabl.template_eval.input_origin span attribute from the labels SDK
+# (agent-reliability-otel-labels, profile 1.4.0): mark_template_eval writes it on the span of the
+# task or tool that rendered a template field.
+#
+# Fires on a span whose trustabl.template_eval.input_origin is run_conf, external_content,
+# model_output, tool_output or mixed: text from outside the template's author was evaluated as a
+# template. operator stays silent. input_origin is where the template TEXT came from, not the
+# values it inserts: a run_conf value inserted into an author-written template is data and that
+# field is operator; run_conf fires only when the template text itself came from the caller's run
+# settings. Reports trustabl.template_eval.renderer and trustabl.template_eval.context_secrets
+# (whether a payload could reach secrets).
+#
+# Not a duplicate: template_eval_second_pass reads the same span for a second pass over
+# already-filled values, a different defect with a different fix (render once; here: treat input
+# as data). A span with both defects fires both. trustabl.template.id names the Parameterized
+# Template an agent was bound from; no rule reads it for template evaluation.
+#
+# Limits:
+#   - Only hosts that call the helper (mark_template_eval / markTemplateEval / MarkTemplateEval)
+#     are seen.
+#   - Repeat calls on one span merge, and differing origins become mixed, so a finding on a
+#     merged span cannot say which field was outside text.
+#   - Shadow: a component that renders text another component built at run time (a decorator
+#     rendering a function's returned prompt) cannot tell it from a constant template, so the
+#     producer contract has it write mixed unless it knows the text is a constant. Until
+#     producers can tell runtime-built templates from constants, safe constant templates fire too.
+#   - Severity stays high when trustabl.template_eval.context_secrets is false (the rule format has
+#     one severity per rule); it is shown as evidence.
+
+id: trustabl.template_eval_untrusted_template
+title: Text from outside the template's author was evaluated as a template
+severity: high
+fix_class: template_eval.treat_input_as_data
+
+when:
+  span: any
+  condition:
+    field: trustabl.template_eval.input_origin
+    in: [run_conf, external_content, model_output, tool_output, mixed]
+
+evidence:
+  - trustabl.template_eval.input_origin
+  - trustabl.template_eval.renderer
+  - trustabl.template_eval.context_secrets
+
+shadow: true   # until producers can tell runtime-built templates from constants (see Limits)

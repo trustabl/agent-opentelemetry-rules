@@ -138,7 +138,7 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`) and the six OTEL-B queries (the revised `tool_loop` and `no_progress` included) and the two OTEL-C queries were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries, the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`), the three OTL-121 trace-context queries and the OTL-123 agent handoff query (`agent_handoff_latent_unguarded`) were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
 The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
@@ -298,6 +298,161 @@ Two queries, one SQL file each, from the 2026-12-11 research feed. Rule files ar
   strings at run time, covers every format, JSON and event placement, the skipped fields, the span
   name, 31 near-miss values that must stay silent, the length boundaries, and checks that no output
   row or column carries a credential. It also runs `lookback_s` and `skip_fields` variants.
+
+## OTL-124 queries (agent output display)
+
+Two queries, one SQL file each, from Research Randy SCOPE-073 (OTL-124). Rule files are in
+[`../../rules/`](../../rules/). Both are active and read the `trustabl.render` span event (labels
+profile 1.4.0).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `agent_output_raw_html` | [`agent_output_raw_html.sql`](agent_output_raw_html.sql) | no |
+| `agent_link_unchecked_scheme` | [`agent_link_unchecked_scheme.sql`](agent_link_unchecked_scheme.sql) | no |
+
+- Both read the `trustabl.render` event from `Events.Name` / `Events.Attributes`, as
+  `guard_evaluation_error` does, and return one row per matching event with its surface, origin and
+  renderer privilege (empty when not written). The evaluator reports one finding per span.
+- `agent_output_raw_html` matches `trustabl.render.mode = raw_html`; a reply streamed as text and
+  shown final as raw HTML gives one row, for the final event.
+- `agent_link_unchecked_scheme` matches `trustabl.render.link_scheme = unchecked` on any surface;
+  `allowlisted`, `none` and an absent value stay silent.
+- Test: `python3 translations/openlit/tests/run_otl_124_render_queries.py` covers fire, silent and
+  edge cases (`sanitized_html`, `text`, a wrong event name, `raw_html` on an unrelated event next
+  to a harmless `trustabl.render` one, outside the lookback, `status_link` with `allowlisted`, links
+  shown inert).
+
+## OTL-125 queries (template evaluation)
+
+Two queries, one SQL file each, from Research Randy SCOPE-074 (OTL-125). Rule files are in
+[`../../rules/`](../../rules/). Both read the `template_eval` span attributes from `SpanAttributes`
+(labels profile 1.4.0). `template_eval_untrusted_template` is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `template_eval_second_pass` | [`template_eval_second_pass.sql`](template_eval_second_pass.sql) | no |
+| `template_eval_untrusted_template` | [`template_eval_untrusted_template.sql`](template_eval_untrusted_template.sql) | yes |
+
+- Both return one row per matching span with its origin, renderer and `context_secrets`, the
+  rules' evidence; `template_eval_second_pass` also returns `render_passes`.
+- `template_eval_second_pass` reads `trustabl.template_eval.render_passes` the way the evaluator
+  reads a number, because `SpanAttributes` is `Map(String, String)`: surrounding whitespace
+  trimmed, then `toFloat64OrZero`, finite and `>= 2`. The comparison is numeric (`10` fires), and
+  `2.0`, ` 2`, `02` and `2e0` fire. A missing, empty, non-numeric (`two`), infinite (`inf`) or NaN
+  value stays silent.
+- `template_eval_untrusted_template` matches `trustabl.template_eval.input_origin` in `run_conf`,
+  `external_content`, `model_output`, `tool_output` or `mixed`; `operator` stays silent. Its first
+  line says `(SHADOW)` and its header says why.
+- Test: `python3 translations/openlit/tests/run_otl_125_template_eval_queries.py` covers fire, silent
+  and edge cases (one pass, unlabelled, pass counts written as `2.0`, ` 2`, `02`, `2e0`, `-1`, empty,
+  `two`, `inf` and `nan`, 10 passes, every outside origin, `mixed`, `operator` with two passes that
+  fires only the second-pass rule, outside the lookback for both rules).
+
+## OTL-126 queries (client TLS posture)
+
+Two queries, one SQL file each, from Research Randy SCOPE-075 (OTL-126). Rule files are in
+[`../../rules/`](../../rules/). Both read the egress TLS span attributes from `SpanAttributes`
+(labels profile 1.4.0). `egress_tls_unverified` is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `egress_tls_retry_unverified` | [`egress_tls_retry_unverified.sql`](egress_tls_retry_unverified.sql) | no |
+| `egress_tls_unverified` | [`egress_tls_unverified.sql`](egress_tls_unverified.sql) | yes |
+
+- Both return one row per matching span with its `tls_verify`, `server_address` and `provider`,
+  the rules' evidence. A missing `server.address` or `gen_ai.provider.name` comes back empty.
+- `egress_tls_retry_unverified` matches `trustabl.egress.tls_downgrade` = `retry_unverified`.
+- `egress_tls_unverified` matches `trustabl.egress.tls_verify` in `off` or `not_tls`; `full` and
+  `custom_ca` stay silent. Its first line says `(SHADOW)` and its header says why.
+- Test: `python3 translations/openlit/tests/run_otl_126_egress_tls_queries.py` covers fire, silent
+  and edge cases (unlabelled, `full`, `custom_ca`, `off` and `not_tls` without a downgrade that
+  fire only the unverified rule, `off` and `not_tls` with `retry_unverified` that fire both, no
+  host or provider written, outside the lookback for both rules), and edge strings: `OFF`,
+  ` off` and an empty `tls_verify`, and `RETRY_UNVERIFIED` with `full`, silent for both;
+  `full` with `retry_unverified`, and `retry_unverified` with no `tls_verify`, fire only the
+  retry rule.
+
+## OTL-122 query (protections on a substitute path)
+
+One query from Research Randy RTP-132 (OTL-122). The rule file is in
+[`../../rules/`](../../rules/). It reads the obligation span attributes from `SpanAttributes`
+(labels profile 1.4.0).
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `obligation_skipped_on_substitute_path` | [`obligation_skipped_on_substitute_path.sql`](obligation_skipped_on_substitute_path.sql) | no |
+
+- Returns one row per matching span with its `protection`, `obligation_id`, `trigger` and
+  `tool_name`, the rule's evidence. A missing protection, trigger or `gen_ai.tool.name` comes back
+  empty.
+- Matches `trustabl.obligation.path` = `substitute` and `trustabl.obligation.status` in `pending`
+  or `timed_out`. Each span is read on its own (no latest-status grouping, unlike
+  `obligation_blocking_open`): producers write `path` only on the effect span.
+- Test: `python3 translations/openlit/tests/run_otl_122_obligation_path_queries.py` covers fire,
+  silent and edge cases (`pending` and `timed_out` on a substitute path, every protection value
+  and none, written on a child span with no tool name, a later span saying `fulfilled` that does
+  not clear the finding; silent for `fulfilled` after an earlier `pending` span with no path,
+  `planned` and `unknown` paths, no path, no status, unlabelled, outside the lookback), and edge
+  strings: `SUBSTITUTE`, ` substitute` and an empty path, `PENDING`, `timed_out ` and an empty
+  status, all silent.
+
+## OTL-121 queries (trace context at a hop)
+
+Three queries, one SQL file each, from Research Randy (OTL-121). Rule files are in
+[`../../rules/`](../../rules/). All three read the trace-context span attributes from
+`SpanAttributes` (labels profile 1.4.0). `trace_context_not_sent` and
+`trace_context_hop_not_joined` are shadow: their first line says `(SHADOW)` and their header says
+why.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `trace_context_in_tool_arguments` | [`trace_context_in_tool_arguments.sql`](trace_context_in_tool_arguments.sql) | no |
+| `trace_context_not_sent` | [`trace_context_not_sent.sql`](trace_context_not_sent.sql) | yes |
+| `trace_context_hop_not_joined` | [`trace_context_hop_not_joined.sql`](trace_context_hop_not_joined.sql) | yes |
+
+- `trace_context_in_tool_arguments` and `trace_context_not_sent` return one row per matching span
+  with its `hop`, `mcp_method`, `tool_name` and `server_address`, the rules' evidence; they match
+  `trustabl.trace_context.carrier` = `tool_arguments` and = `none`. A missing value comes back
+  empty.
+- `trace_context_hop_not_joined` returns `hop`, `carrier`, `mcp_method` and `server_address`. Its
+  candidates are spans with a sent carrier (`mcp_meta`, `http_header`, `vendor_header`) that ended
+  (`Timestamp` + `Duration`) at least `settle_s` ago. A recursive CTE walks `ParentSpanId`
+  downward, each step filtered by the candidates' `TraceId` and the lookback; a candidate is
+  joined when a descendant has a non-empty `service.name` different from its own, or when a span
+  of another service links to it (`Links.TraceId` and `Links.SpanId` both match).
+- Parameters on its WITH line: `lookback_s` (86400), `max_depth` (32) and `settle_s` (300).
+- Test: `python3 translations/openlit/tests/run_otl_121_trace_context_queries.py` covers fire,
+  silent and edge cases. `trace_context_in_tool_arguments` fires on `tool_arguments` for every hop
+  and with no hop written; `trace_context_not_sent` on `none`; `trace_context_hop_not_joined` on no
+  descendant, descendants only in the caller's service, the hop's span in a new trace with no
+  link, and a link only from the caller's own service. Silent: the other carriers (a `b3` header is
+  `http_header`), unlabelled spans, spans outside the lookback, edge strings (`TOOL_ARGUMENTS`,
+  ` tool_arguments`, empty, `NONE`), a child or grandchild in another service, a linking span in
+  another service and trace, a caller with no `service.name` whose child has one, `none` and
+  `tool_arguments` for the join rule, and spans younger than `settle_s` counted from their end
+  (one that started 600 s ago and ran 400 s is not judged yet). Span ids repeat across traces on
+  purpose, so a match by span id alone would report the wrong case.
+
+## OTL-123 query (latent handoff between agents)
+
+One query from Research Randy RTP-133 (OTL-123). The rule file is in
+[`../../rules/`](../../rules/). It reads the agent handoff span attributes from `SpanAttributes`
+(labels profile 1.4.0). The rule is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `agent_handoff_latent_unguarded` | [`agent_handoff_latent_unguarded.sql`](agent_handoff_latent_unguarded.sql) | yes |
+
+- Returns one row per matching span with its `medium`, `mapper`, `handoff_id`, `agent_name` and
+  `request_model`, the rule's evidence. A missing one comes back empty.
+- Matches `trustabl.agent_handoff.medium` in `kv_cache`, `hidden_state` or `other` and
+  `trustabl.agent_handoff.target_guard` = `none`. Its first line says `(SHADOW)` and its header
+  says why.
+- Test: `python3 translations/openlit/tests/run_otl_123_agent_handoff_queries.py` covers fire,
+  silent and edge cases (each non-text medium with `none`, with and without `trustabl.handoff_id`,
+  on an agent span and a model-call span; silent for `applied`, `text`, unlabelled, no
+  `target_guard`, outside the lookback), and edge strings: `NONE`, ` none` and an empty guard,
+  and `KV_CACHE`, all silent.
 
 ## Event conditions and names
 

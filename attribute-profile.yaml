@@ -213,6 +213,59 @@ payload_layer_2_process_and_authority:
       enum: [final_answer, max_steps, policy_stop, error]
       purpose: Why the run ended.
 
+    # Template evaluation (OTL-125, labels profile 1.4.0). Written by mark_template_eval /
+    # markTemplateEval / MarkTemplateEval on the span of the task or tool that rendered a template
+    # field. Repeat calls on one span merge: differing origins become mixed, passes keep the
+    # highest, context_secrets is true if any call said true, renderer comes from the call that
+    # ran the most passes. Not trustabl.template.id, which names the Parameterized Template an
+    # agent was bound from. Never carries the template or its values.
+    - name: trustabl.template_eval.input_origin
+      on_span: the task or tool span that rendered the template field
+      type: enum
+      enum: [operator, run_conf, external_content, model_output, tool_output, mixed]
+      purpose: Where the template TEXT came from, not the values it inserts.
+
+    - name: trustabl.template_eval.render_passes
+      on_span: the task or tool span that rendered the template field
+      type: integer (>= 1)
+      purpose: >
+        Total template-engine passes applied to the field. 1 is normal; 2 or more means values
+        already filled in were evaluated again. Stored as text in OpenLIT's SpanAttributes map.
+
+    - name: trustabl.template_eval.renderer
+      on_span: the task or tool span that rendered the template field
+      type: enum
+      enum: [task_runner, decorator, harness, tool]
+      purpose: Which component ran the template engine.
+
+    - name: trustabl.template_eval.context_secrets
+      on_span: the task or tool span that rendered the template field
+      type: boolean
+      purpose: The template context could reach secret-bearing objects (connections, variables, environment).
+
+    # Egress TLS posture (OTL-126, labels profile 1.4.0). Written by mark_egress_tls /
+    # markEgressTls / MarkEgressTLS on the client span of a model or tool request. Repeat calls on
+    # one span keep the weakest posture (full > custom_ca > off > not_tls). tls_downgrade becomes
+    # retry_unverified when the span's posture so far is verified (full/custom_ca) and this call
+    # is off, or when the caller marks it, and never goes back to none on one span. The span keeps
+    # no call history: once an unverified posture is recorded a later off is not a new downgrade
+    # (full, not_tls, off ends not_tls / none), and a later not_tls (a different URL) is not
+    # detected. Enums only: no host, URL or certificate data.
+    - name: trustabl.egress.tls_verify
+      on_span: the client span of a model or tool request
+      type: enum
+      enum: [full, custom_ca, off, not_tls]
+      purpose: >
+        Whether the connection that carried the request had its certificate checked: full
+        (certificate and hostname), custom_ca (against a custom CA bundle), off (not checked),
+        not_tls (plain HTTP).
+
+    - name: trustabl.egress.tls_downgrade
+      on_span: the client span of a model or tool request
+      type: enum
+      enum: [none, retry_unverified]
+      purpose: retry_unverified when a retry of the request dropped TLS verification.
+
   events:
     - name: trustabl.policy.binding
       on_span: invoke_agent, sandbox root
@@ -261,6 +314,32 @@ payload_layer_2_process_and_authority:
             §5.2.1). source=external marks a binding not generated from
             the named contract (hand-written ACS, vendor default) — never
             claim it came from an IR it didn't (memo §5.2.2).
+
+    - name: trustabl.render
+      on_span: the host span current when output is displayed (e.g. its chat-turn span)
+      repeatable: true
+      description: >
+        One event per time the host shows model, agent or tool output to a
+        person (OTL-124). A reply shown while streaming and again when final
+        is two events, because the two displays can differ. Never carries the
+        displayed text or link.
+      fields:
+        - name: trustabl.render.surface
+          type: enum
+          enum: [chat_stream, chat_final, chat_reload, status_link, other]
+        - name: trustabl.render.origin
+          type: enum
+          enum: [model_output, agent_reported, tool_output]
+        - name: trustabl.render.mode
+          type: enum
+          enum: [text, sanitized_html, raw_html]
+        - name: trustabl.render.link_scheme
+          type: enum
+          enum: [allowlisted, unchecked, none]
+          note: Any surface whose display can hold a clickable link; none = links shown inert; absent = unknown.
+        - name: trustabl.render.renderer_privilege
+          type: enum
+          enum: [sandboxed, node_integration, unknown]
 
 # ============================================================
 # Standard OpenTelemetry names read by the research rules (2026-12-04)
@@ -526,6 +605,66 @@ feature_labels_b:
     - {name: trustabl.obligation.blocking, type: boolean, purpose: Currently gating.}
     - {name: trustabl.obligation.evidence_hash, type: string (sha256 hex), purpose: Proof of discharge.}
 
+# OTL-122: extends the obligation keys of feature_labels_b; written on the effect span only.
+# Not from the collection (feature_labels_b's names all are), so a section of its own. Written by
+# mark_obligation / markObligation / MarkObligation (labels profile 1.4.0) on the span of the
+# side-effecting tool call, or a child of it, with trustabl.obligation.status as it stands at that
+# moment. Read by rules/obligation_skipped_on_substitute_path.yaml.
+obligation_path:
+  obligations:
+    - name: trustabl.obligation.protection
+      type: enum
+      enum: [scan, authorization, backup, other]
+      purpose: The safeguard the duty requires before its effect (OTL-122).
+    - name: trustabl.obligation.path
+      type: enum
+      enum: [planned, substitute, unknown]
+      purpose: Was the effect reached on the workflow's own route or another after a failure (OTL-122)?
+
+# OTL-121, labels profile 1.4.0: written by mark_trace_context / markTraceContext /
+# MarkTraceContext on the caller's client span for a call to an MCP server, integration platform
+# or gateway, observed as sent; repeat calls keep the carrier highest in tool_arguments >
+# mcp_meta > vendor_header > http_header > none and turn differing hops into other; whether the
+# hop joined is derived, not a key. Read by rules/trace_context_in_tool_arguments.yaml,
+# rules/trace_context_not_sent.yaml and rules/trace_context_hop_not_joined.yaml.
+trace_context:
+  attributes:
+    - name: trustabl.trace_context.hop
+      on_span: the caller's client span for a call to an MCP server, integration platform or gateway
+      type: enum
+      enum: [mcp_server, integration_platform, gateway, other]
+      purpose: The kind of hop the request went to; other for another kind, or several on one span.
+    - name: trustabl.trace_context.carrier
+      on_span: the caller's client span for a call to an MCP server, integration platform or gateway
+      type: enum
+      enum: [mcp_meta, http_header, vendor_header, tool_arguments, none]
+      purpose: Where the request carried trace context, as sent (by place, not format).
+
+# OTL-123: how an agent took in context handed over by another agent. Written by
+# mark_agent_handoff / markAgentHandoff / MarkAgentHandoff (labels profile 1.4.0) on the receiving
+# agent's span (its invoke_agent span, else the model call that consumed the context) when it
+# takes the context in, never on the sender's span. A text handoff writes
+# trustabl.agent_handoff.medium only; any other medium also writes trustabl.agent_handoff.mapper
+# and trustabl.agent_handoff.target_guard. Repeat calls on one span keep the riskiest. Enums only.
+# Read by rules/agent_handoff_latent_unguarded.yaml.
+agent_handoff:
+  receiving_agent:
+    - name: trustabl.agent_handoff.medium
+      on_span: the receiving agent's span at handoff
+      type: enum
+      enum: [text, kv_cache, hidden_state, other]
+      purpose: The form the handed-over context took (OTL-123).
+    - name: trustabl.agent_handoff.mapper
+      on_span: the receiving agent's span at handoff
+      type: enum
+      enum: [none, pinned, unpinned]
+      purpose: Whether the translation into the receiver's model was the one fixed ahead of time; absent for text (OTL-123).
+    - name: trustabl.agent_handoff.target_guard
+      on_span: the receiving agent's span at handoff
+      type: enum
+      enum: [applied, none]
+      purpose: Whether a check ran on the received state before the receiver generated from it; absent for text (OTL-123).
+
 # ============================================================
 # Feature labels, batch A: Graduated Containment, Sandbox Policy Assurance, Contract-Drift
 # Alerts, Fleet Watch
@@ -742,7 +881,9 @@ stop_everywhere:
 # Names from standard OpenTelemetry and from OpenLIT (research rules, 2026-12-07)
 # ============================================================
 # Read by rules/guard_evaluation_error.yaml and rules/nested_root_invocation.yaml, and (the two
-# gen_ai.usage.cost names) rules/cost_currency_inconsistent.yaml. None of these is
+# gen_ai.usage.cost names) rules/cost_currency_inconsistent.yaml, and (server.address)
+# rules/egress_tls_retry_unverified.yaml and rules/egress_tls_unverified.yaml, and
+# (server.address, mcp.method.name) the three trace_context rules. None of these is
 # a trustabl.* label: the standard names are used as the OpenTelemetry GenAI conventions define
 # them, and the guard.* names are used as OpenLIT emits them. Nothing here is added to the labels
 # spec.
@@ -767,6 +908,19 @@ otel_standard_and_openlit_names:
       on_span: resource attribute
       type: string
       purpose: Process identity. Two spans with the same value are read as the same process.
+    - name: server.address
+      on_span: client spans
+      type: string
+      purpose: >
+        The host the request went to. Evidence for egress_tls_retry_unverified,
+        egress_tls_unverified, trace_context_in_tool_arguments, trace_context_not_sent and
+        trace_context_hop_not_joined.
+    - name: mcp.method.name
+      on_span: MCP client spans
+      type: string
+      purpose: >
+        The MCP method (tools/call). Evidence for trace_context_in_tool_arguments,
+        trace_context_not_sent and trace_context_hop_not_joined.
   openlit_specific:
     - name: guard.evaluation
       kind: span event
