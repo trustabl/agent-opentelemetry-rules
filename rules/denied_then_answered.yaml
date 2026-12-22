@@ -14,15 +14,16 @@
 # Data: the labels SDK (profile 1.3.0) writes trustabl.constraint.decision and
 # trustabl.constraint.data_class on execute_tool from the OWASP ACS Guardian's
 # answer (MarkConstraint), and trustabl.exit_reason with mark_run_end. The data
-# class uses Trustabl Guard DSPM's classes.
+# class uses Trustabl Guard DSPM's classes: the Guardian looks up the assets the
+# host names in the step's data_assets in the contract's DSPM data scope.
 #
 # Limits:
 # - A later allow resolves a deny only when both carry a data class and they
 #   share one. A deny with no data class is never resolved: no later call can be
 #   shown to be about the same data, so it counts.
-# - Guard does not classify a call's data yet, so today every deny has no data
-#   class and the rule reads as "a denied call, then a final answer". It stays
-#   shadow until Guard writes the data class.
+# - A deny carries a data class only when the host names the call's data assets
+#   and the contract has a DSPM data scope. On a host that names none, every deny
+#   has no class, so the rule reads as "a denied call, then a final answer".
 # - A deny the host wrote because the Guardian was unreachable
 #   (reason_code GUARDIAN_UNREACHABLE) is an outage, not a policy decision, and
 #   is not read.
@@ -54,4 +55,4 @@ evidence:
   - trustabl.run_id
   - trustabl.step_index
 
-shadow: true
+shadow: false

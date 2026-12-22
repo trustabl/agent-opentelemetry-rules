@@ -27,7 +27,7 @@ data so any observability backend can evaluate it against live agent trace data.
   `tool_loop`, `retry_storm`, `policy_absent`, `policy_drift`,
   `contract_drift`, `irreversible_unguarded`, `constraint_hit` (shadow),
   `false_idempotent`, `handoff_unbound`, `instrumentation_degraded`,
-  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered` (shadow);
+  plus two from the DSPM addendum: `dspm_unbound`, `denied_then_answered`;
   and twelve P1 rules (five active, seven shadow), listed in the P1 table below.
 - [`translations/`](translations/) — worked translations of the rules into
   vendor-native formats. Confidence varies by backend — see each subdirectory's
@@ -79,13 +79,14 @@ following the shape defined in [`rule-ir-schema.yaml`](rule-ir-schema.yaml):
 | [`handoff_unbound`](rules/handoff_unbound.yaml) | high | `policy.require_bundle_on_handoff` | no |
 | [`instrumentation_degraded`](rules/instrumentation_degraded.yaml) | medium | `instrumentation.add_emitter` | no |
 | [`dspm_unbound`](rules/dspm_unbound.yaml) | high | `policy.require_bundle` | no |
-| [`denied_then_answered`](rules/denied_then_answered.yaml) | high | `policy.require_constraint` | **yes** |
+| [`denied_then_answered`](rules/denied_then_answered.yaml) | high | `policy.require_constraint` | no |
 
 `constraint_hit` is shadow-only: constraint fires are expected behavior, not a
 defect — the rule surfaces them for trend analysis without paging anyone.
-`denied_then_answered` is shadow until Guard writes `trustabl.constraint.data_class`:
-until then it cannot tell a deny that a later allowed call resolved from one that was
-never resolved (see its Limits).
+`denied_then_answered` needs `trustabl.constraint.data_class` to tell a deny that a later
+allowed call resolved from one that was never resolved. Guard writes it when the host names
+a call's data assets and the contract has a DSPM data scope; without it every deny counts
+(see its Limits).
 
 The Grafana, Datadog, Langfuse, Dunetrace, Phoenix and LangSmith packs translate
 `tool_loop` only. The Grafana mapping table describes `tool_loop`; the other rules do not
@@ -126,7 +127,7 @@ spec. Checked by reading the SDK; OpenLIT queries were run on synthetic spans on
 | `contract_drift` | needs deployment to set the resource attributes | no |
 | `irreversible_unguarded` | data written when the host stamps the Guardian's answer (`MarkConstraint`); on a host that does not, every irreversible call has no `kind` and is flagged. A denied call never ran and is not read | no |
 | `constraint_hit` | decision written by the SDK; reads `deny`, skipping the host's `GUARDIAN_UNREACHABLE` outages | no |
-| `denied_then_answered` | decision and data class written by the SDK, `exit_reason` by `mark_run_end`; Guard does not classify a call's data yet, so every deny counts (shadow) | yes |
+| `denied_then_answered` | decision and data class written by the SDK, `exit_reason` by `mark_run_end`; the data class comes from Guard when the host names the call's data assets, and a deny with none counts | yes |
 | `agent_output_raw_html` | works once the host calls `mark_render` (labels profile 1.4.0) | yes |
 | `agent_link_unchecked_scheme` | works once the host calls `mark_render` with `link_scheme` (labels profile 1.4.0) | yes |
 | `template_eval_second_pass` | works once the host calls `mark_template_eval` and writes the field's total passes (labels profile 1.4.0) | yes |
@@ -166,7 +167,7 @@ are listed in [`scripts/otel-names-allowlist.txt`](scripts/otel-names-allowlist.
 | [`agent_edits_own_config`](rules/agent_edits_own_config.yaml) | critical | `policy.protect_agent_config` | **yes** |
 | [`delegation_trust_escalation`](rules/delegation_trust_escalation.yaml) | high | `policy.narrow_delegation` | **yes** |
 
-That makes 24 rules, 9 of them shadow (the 7 above, `constraint_hit` and `denied_then_answered`).
+That makes 24 rules, 8 of them shadow (the 7 above and `constraint_hit`).
 
 ## Stop Everywhere rules
 
