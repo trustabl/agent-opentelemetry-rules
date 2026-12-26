@@ -1,0 +1,66 @@
+# trustabl.cascading_tool_failure
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source (idea only, no code or rule text copied): Dunetrace CASCADING_TOOL_FAILURE
+# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
+# packages/sdk-py/dunetrace/detectors.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
+# (v0.6.1, 9 Dec 2026). The detector looks at the run's tool calls from the last one backwards and
+# fires when the calls since the last success are 3 or more failures across at least 2 distinct
+# tools: every tool the agent switches to is broken, usually because of a shared upstream dependency
+# (database, API gateway, network). It is not retry_storm (one tool) or thrashing (alternation).
+#
+# Fires per run (trace) whose execute_tool spans, ordered by start time, END in a streak of at least
+# min_failures failed calls (error.type set) spanning at least min_distinct_tools tool names. A
+# streak broken by a success is not counted, so an agent that recovered is not flagged.
+#
+# Names. error.type, gen_ai.tool.name and gen_ai.operation.name are standard OpenTelemetry names,
+# read as tool_error_result_answered reads them (a tool call failed when error.type is set). No
+# trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. retry_storm counts attempts of one call; tool_loop counts identical inputs;
+# tool_error_result_answered fires on a final answer after a tool whose last call failed, per tool,
+# and needs trustabl.exit_reason. This rule needs no label and judges the run's trailing streak
+# across tools, whatever the outcome.
+#
+# Limits.
+#   - Ordering is by span start time; parallel tool calls that start in the same instant are ordered
+#     by span id.
+#   - A run is a trace. A run still going is judged on the calls so far: it fires while the streak
+#     lasts and stops firing once a call succeeds. Each evaluation re-reads the window: dedupe by
+#     trace id.
+#   - A tool that reports failure in its result without setting error.type is a success here.
+#   - The OpenLIT query reads the spans inside its lookback; a streak that started before it is
+#     counted from the lookback's start.
+
+id: trustabl.cascading_tool_failure
+title: The run's last tool calls all failed, across several different tools
+severity: high
+fix_class: agent.handle_tool_errors
+
+params:
+  min_failures:
+    default: 3
+    description: Failed tool calls in the trailing streak needed to fire.
+  min_distinct_tools:
+    default: 2
+    description: Distinct gen_ai.tool.name values in the streak needed to fire (1 would overlap retry_storm).
+
+when:
+  span: execute_tool
+  window: per_trace_id
+  condition:
+    trailing_streak:
+      order_by: start_time
+      field: error.type
+      present: true
+      min_length: min_failures
+      distinct_field: gen_ai.tool.name
+      min_distinct: min_distinct_tools
+
+evidence:
+  - gen_ai.tool.name
+  - error.type
+  - gen_ai.agent.id
+
+shadow: false

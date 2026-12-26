@@ -1,0 +1,81 @@
+# trustabl.truncation_loop
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source (idea only, no code or rule text copied): Dunetrace LLM_TRUNCATION_LOOP
+# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
+# packages/sdk-py/dunetrace/finish_reasons.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
+# (v0.6.1, 9 Dec 2026). The detector fires when a run has two or more responses truncated at the
+# output limit. Its footnote 7, "Every provider's spelling counts", is why the reasons here are
+# compared without case: a truncated response is `length` for OpenAI and Mistral and `max_tokens`
+# for Anthropic, Bedrock Converse, Gemini and Cohere (MAX_TOKENS), and comparing against one
+# provider's word left the detector unable to fire for Anthropic agents.
+#
+# The attribute it reads is gen_ai.response.finish_reasons (semantic-conventions-genai,
+# model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d): "Array of
+# reasons the model stopped generating tokens, corresponding to each generation received."
+#
+# Fires on a run (trace) in which at least min_truncations inference spans (chat, text_completion
+# or generate_content) have a finish reason in truncation_reasons. One truncation can be handled;
+# repeated ones mean the agent keeps calling the model with an output limit, or a context, that
+# cuts the answer off every time (partial JSON, cut-off plans, incomplete code).
+#
+# Names. gen_ai.response.finish_reasons and gen_ai.operation.name are standard OpenTelemetry names,
+# read as they are. Evidence adds gen_ai.request.max_tokens and gen_ai.request.model, also standard.
+# No trustabl.* key is added and the labels spec is not touched; the rule needs no label, so a run
+# is the trace.
+#
+# Not a duplicate. cut_short_generation_answered judges only the LAST inference span of a run that
+# ended in a final answer, and reads any cut-short reason (length, interrupted, error,
+# content_filter). This rule counts length-type truncations anywhere in the run, whatever its
+# outcome. Both can fire on one run; the fixes differ (handle a truncated answer, against raise the
+# output limit or shrink the context).
+#
+# Limits.
+#   - gen_ai.response.finish_reasons is Development stability and Recommended, not Required: an
+#     instrumentation that does not write it is not seen. A span with no finish reasons does not
+#     count (an unread reason is not a truncation).
+#   - One span counts once, however many of its generations (choices) were truncated.
+#   - Only output-limit reasons count. content_filter, interrupted and error are not truncation at
+#     the output limit and are left to cut_short_generation_answered.
+#   - A run is a trace. A run split across traces is judged trace by trace; a trace holding several
+#     agents is judged as one run.
+#   - The OpenLIT query reads the spans inside its lookback, so truncations older than the lookback
+#     are not counted, and a run that is still going can fire before it ends. Each evaluation
+#     re-reads the same window: dedupe by trace id.
+
+id: trustabl.truncation_loop
+title: Two or more model calls in one run were cut off at the output limit
+severity: medium
+fix_class: agent.handle_truncated_generation
+
+params:
+  truncation_reasons:
+    default: [length, max_tokens, model_length, max_output_tokens]
+    description: >
+      Finish reasons that mean the output hit a token limit, compared without case and surrounding
+      spaces (MAX_TOKENS matches max_tokens). length is the convention's spelling and OpenAI's and
+      Mistral's; max_tokens is Anthropic's, Bedrock Converse's, Gemini's and Cohere's; model_length
+      is Mistral's for a full context window; max_output_tokens is the OpenAI Responses API's
+      incomplete reason.
+  min_truncations:
+    default: 2
+    description: Truncated inference spans in one run needed to fire. 1 fires on every truncation.
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id
+  condition:
+    count_where:
+      field: gen_ai.response.finish_reasons
+      contains_any_casefold: truncation_reasons
+    gte: min_truncations
+
+evidence:
+  - gen_ai.response.finish_reasons
+  - gen_ai.request.max_tokens
+  - gen_ai.request.model
+  - gen_ai.operation.name
+  - gen_ai.agent.id
+
+shadow: false

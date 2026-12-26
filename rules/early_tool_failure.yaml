@@ -1,0 +1,66 @@
+# trustabl.early_tool_failure
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source (idea only, no code or rule text copied): Dunetrace FIRST_STEP_FAILURE
+# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
+# packages/sdk-py/dunetrace/detectors.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
+# (v0.6.1, 9 Dec 2026). The detector fires on an error, an empty model response or a tool failure at
+# step 2 or earlier: early failures point to setup faults (malformed input, missing parameters, auth
+# failures on the first tool call) rather than to the loop. Debug the setup, not the agent.
+#
+# Of its three triggers this rule takes the tool failure. The empty early response is
+# empty_model_response's (which fires at any step); a run that errored by step 2 needs a step count
+# that standard spans do not carry.
+#
+# Fires per finished run (trace with a root span, ParentSpanId empty, that started inside the
+# lookback) in which at least one of the first max_tool_calls execute_tool spans, ordered by start
+# time, failed (error.type set).
+#
+# Names. error.type, gen_ai.tool.name and gen_ai.operation.name are standard OpenTelemetry names,
+# read as tool_error_result_answered reads them. No trustabl.* key is added and the labels spec is
+# not touched.
+#
+# Not a duplicate. cascading_tool_failure judges the run's last calls; tool_error_result_answered
+# judges a final answer after an unrecovered failure. This rule judges the first calls, whether or
+# not the agent recovered: a run that recovered from a failing first call still points to a setup
+# fault worth fixing. It can fire beside them.
+#
+# Limits.
+#   - "Step" is the order of tool calls, not trustabl.step_index: model calls in between do not
+#     count, so the first two tool calls may come after several model calls.
+#   - The run must have a root span inside the lookback, so a run is judged once it has finished (the
+#     root exports when it ends) and only when it started inside the lookback, which makes its
+#     first tool calls certain. Each evaluation re-reads the window: dedupe by trace id.
+#   - A tool that reports failure in its result without setting error.type is a success here.
+#   - Single occurrences are expected now and then (a flaky dependency at start-up); alert on the
+#     rate per agent rather than on each row.
+
+id: trustabl.early_tool_failure
+title: One of the run's first tool calls failed
+severity: medium
+fix_class: agent.fix_setup
+
+params:
+  max_tool_calls:
+    default: 2
+    description: How many of the run's first tool calls are judged.
+
+when:
+  span: execute_tool
+  window: per_trace_id
+  requires: root_span_in_window
+  condition:
+    first_n:
+      order_by: start_time
+      n: max_tool_calls
+      any:
+        field: error.type
+        present: true
+
+evidence:
+  - gen_ai.tool.name
+  - error.type
+  - gen_ai.agent.id
+
+shadow: false
