@@ -814,3 +814,122 @@ otl_121_additions:
         count_links: true
         settle_s: settle_s
     used_by: trace_context_hop_not_joined
+
+# ============================================================
+# OTEL-D additions (rules/truncation_loop.yaml, rules/empty_model_response.yaml)
+# ============================================================
+# Additive: nothing above changes. The condition vocabulary is open (when.condition): these entries
+# document the forms the two rules use, so a translation pack knows how to read them.
+otel_d_additions:
+  when.condition.field with contains_any_casefold:
+    type: parameter name (a list)
+    description: >
+      Like contains_any, for a string array attribute (gen_ai.response.finish_reasons): true when any
+      element equals any element of the parameter, after both are lower-cased and trimmed of
+      surrounding spaces. A plain string value is read as a one-element array, a comma list as its
+      parts. The parameter's elements are written in lower case. Used where providers spell the same
+      value differently (length, max_tokens, MAX_TOKENS; stop, end_turn, STOP). contains_any stays
+      exact; cut_short_generation_answered keeps it.
+    example:
+      field: gen_ai.response.finish_reasons
+      contains_any_casefold: truncation_reasons
+    used_by: truncation_loop, empty_model_response
+
+  when.condition.count_where:
+    type: object (a field condition), with gte beside it
+    description: >
+      Counts the spans of the window (when.window) that match `span` and the field condition, and
+      is true when the count is at least gte (a number or a parameter name). A span counts once
+      however many elements of an array attribute match. repeated_policy_denials uses the same form
+      with eq; truncation_loop uses it with contains_any_casefold.
+    example:
+      count_where:
+        field: gen_ai.response.finish_reasons
+        contains_any_casefold: truncation_reasons
+      gte: min_truncations
+    used_by: repeated_policy_denials, truncation_loop
+
+  when.condition.field with eq and a number:
+    type: number
+    description: >
+      Numeric equality for an attribute that holds a count (gen_ai.usage.output_tokens). The value is
+      read as a number, so "0" and "0.0" equal 0. A missing, empty or non-numeric value is false, not
+      0: an instrumentation that leaves usage out (common for streamed responses) is not read as a
+      zero count.
+    example:
+      field: gen_ai.usage.output_tokens
+      eq: 0
+    used_by: empty_model_response
+
+# ============================================================
+# OTEL-E additions (rules/context_bloat.yaml, rules/cascading_tool_failure.yaml,
+# rules/early_tool_failure.yaml, rules/repeated_credential_reads.yaml,
+# rules/skill_digest_unverified.yaml)
+# ============================================================
+# Additive: nothing above changes. repeated_credential_reads uses count_where with contains_any
+# (both already defined); the other four use the forms below.
+otel_e_additions:
+  when.window per_trace_id_and_agent_id:
+    type: window value
+    description: >
+      Groups the spans of a trace by gen_ai.agent.id; spans without an agent id form one group per
+      trace. Used where one agent's calls must not mix with a sub-agent's.
+    used_by: context_bloat
+
+  when.condition.first_last_ratio:
+    type: object
+    description: >
+      Orders the window's matching spans by order_by (start_time), drops those whose numeric field
+      is missing or not above skip_when_not_above, and is true when at least min_spans remain, the
+      first remaining value is at least first_gte, the last at least last_gte, and last / first is at
+      least ratio_gte. Each of the four limits is a number or a parameter name.
+    example:
+      first_last_ratio:
+        field: gen_ai.usage.input_tokens
+        order_by: start_time
+        skip_when_not_above: 0
+        min_spans: min_calls
+        first_gte: min_first_tokens
+        last_gte: min_last_tokens
+        ratio_gte: growth_factor
+    used_by: context_bloat
+
+  when.condition.trailing_streak:
+    type: object
+    description: >
+      Orders the window's matching spans by order_by (start_time, then span id) and takes the spans
+      after the last one where the field condition (field with present, eq or in) is false: the
+      streak the window ends in. True when the streak has at least min_length spans and, when
+      distinct_field is given, at least min_distinct values of it.
+    example:
+      trailing_streak:
+        order_by: start_time
+        field: error.type
+        present: true
+        min_length: min_failures
+        distinct_field: gen_ai.tool.name
+        min_distinct: min_distinct_tools
+    used_by: cascading_tool_failure
+
+  when.condition.first_n:
+    type: object
+    description: >
+      Orders the window's matching spans by order_by (start_time, then span id), keeps the first n
+      (a number or a parameter name), and applies `any` (true when one of them meets the field
+      condition) or `all`.
+    used_by: early_tool_failure
+
+  when.requires root_span_in_window:
+    type: flag
+    description: >
+      The trace is judged only when its root span (no parent) started inside the evaluation window.
+      The root exports when the run ends and starts before every other span, so the run has
+      finished and all of its spans are in the window: "first" means the run's first.
+    used_by: early_tool_failure
+
+  when.condition.field with eq_casefold:
+    type: string
+    description: >
+      Like eq, compared after lower-casing and trimming both sides. For a boolean attribute written
+      by an exporter as text (false, False), or a value whose case varies by producer.
+    used_by: skill_digest_unverified
