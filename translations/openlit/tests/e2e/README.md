@@ -1,0 +1,75 @@
+# End-to-end test against a real OpenLIT ingest path
+
+The chdb runners in `..` insert synthetic rows straight into the `otel_traces` table. This directory
+instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D and OTEL-E queries on
+what OpenLIT stored:
+
+```
+OpenLIT Python SDK (openlit 1.45.1)        mock_llm.py: scripted OpenAI and Anthropic API
+  + openai / anthropic / openai-agents  ->  (finish reasons, token counts, tool calls)
+  + OpenTelemetry SDK, labels SDK
+        |  OTLP/HTTP
+        v
+OpenLIT otlp-receiver (src/otlp-receiver, built from source)
+        |
+        v
+ClickHouse 24.4.1 (the version OpenLIT's docker-compose pins), database `openlit`
+        |
+        v
+run_queries_e2e.py: the seven queries, table name changed to openlit.otel_traces, default and
+old analyzer; each hit is mapped back to its scenario by service.name
+```
+
+It is not part of `run_all.py`: it needs the three services running.
+
+## What it checks
+
+`scenario.py` runs one instrumented app per scenario (`python scenario.py --list` lists them), with
+`service.name` set to the scenario name:
+
+| Query | Fires on | Must stay silent on |
+|---|---|---|
+| `truncation_loop` | two `length` finishes (OpenAI), two `max_tokens` finishes (Anthropic) | one truncation, normal stops |
+| `empty_model_response` | empty `stop` (OpenAI), empty `end_turn` (Anthropic) | normal replies, streamed replies (OpenLIT writes no `output_tokens` for them) |
+| `context_bloat` | an agent run whose prompt grows 2000 → 8000 tokens | the same run at a flat 1500 |
+| `cascading_tool_failure` | an agent run ending in 3 failures across 2 tools | recovery, one tool failing 3 times |
+| `early_tool_failure` | runs whose first or second tool call failed | a clean run |
+| `repeated_credential_reads` | 3 tool calls labelled `credentials` with the labels SDK's `mark_constraint` | 2 such calls, 3 `pii` calls |
+| `skill_digest_unverified` | an `acs.skill.load` span with the boolean `acs.skill.digest_verified = false` | `true`, absent |
+
+Tool spans for the three tool rules come from OpenLIT's OpenAI Agents instrumentation (failed tools
+carry `error.type = "Error running tool (non-fatal)"`). The credential and skill spans are made by
+the host with the OpenTelemetry SDK, as an app would.
+
+## Running it
+
+1. ClickHouse 24.4.1: `clickhouse server -- --http_port=8123 --tcp_port=9000`, then
+   `CREATE DATABASE openlit`.
+2. OpenLIT's receiver from `openlit/openlit` `src/otlp-receiver`:
+   `OTLP_STATS_ADDR=off INIT_DB_DATABASE=openlit ./otlp-receiver` (listens on :4318; without an API
+   key it writes to `INIT_DB_*` and creates the tables itself).
+3. `pip install openlit openai anthropic openai-agents` and the labels SDK
+   (`pip install ../agent-reliability-otel-labels/python`).
+4. `python mock_llm.py 8765 &`, then `for s in $(python scenario.py --list); do python scenario.py $s; done`.
+5. `python run_queries_e2e.py` (exit 0 when every query hits exactly its expected scenarios;
+   `-v` prints the rows).
+
+Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
+
+## Last run
+
+26 Dec 2026: openlit 1.45.1, openai 3.76.1, anthropic 2.25.0, openai-agents 0.30.0; receiver built
+from openlit/openlit commit `eb6bd93a` with one local change, the `modernc.org/sqlite` blank import
+removed (it is only used to look up API keys, which unkeyed ingest never does; the module could not
+be fetched in the build environment). Conversion and storage code unchanged. ClickHouse
+24.4.1.2088. All seven queries hit exactly their expected scenarios with both analyzers.
+
+What the stored data showed:
+- `gen_ai.response.finish_reasons` is JSON text (`["length"]`); Anthropic's instrumentation keeps
+  the provider's own words (`max_tokens`, `end_turn`), so a query that compared against OpenAI's
+  `length` alone would miss every Anthropic truncation.
+- Token counts are plain decimal text; booleans are `true` / `false`; string arrays are JSON text
+  (the receiver's `AttrMap` uses `strconv` and `json.Marshal`).
+- A streamed OpenAI reply without usage gets no `gen_ai.usage.*` attributes at all.
+- The OpenAI Agents instrumentation writes `gen_ai.agent.id` on agent spans but not on chat spans,
+  and puts each run in one trace rooted at `invoke_workflow`.

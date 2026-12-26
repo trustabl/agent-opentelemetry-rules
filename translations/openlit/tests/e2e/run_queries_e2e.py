@@ -1,0 +1,53 @@
+"""Run the seven OTEL-D/E OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
+compare each query's hits (mapped to scenario = service.name) with the expected set.
+The only edit to each query is the table name (OpenLIT's default database is `openlit`)."""
+import json
+import os
+import sys
+import urllib.request
+from pathlib import Path
+
+Q = Path(__file__).resolve().parents[2]
+CH = os.environ.get("E2E_CLICKHOUSE_URL", "http://127.0.0.1:8123/")
+DB = os.environ.get("E2E_DATABASE", "openlit")
+
+
+def ch(sql):
+    req = urllib.request.Request(CH, data=sql.encode())
+    with urllib.request.urlopen(req) as r:
+        return r.read().decode()
+
+
+svc = {}
+for line in ch(f"SELECT DISTINCT TraceId, ResourceAttributes['service.name'] FROM {DB}.otel_traces FORMAT TSV").splitlines():
+    t, s = line.split("\t")
+    svc[t] = s
+
+EXPECT = {
+    "truncation_loop": {"oa_trunc2", "an_trunc2"},
+    # OpenLIT 1.45.1 writes no output_tokens for a streamed reply without usage, so an empty
+    # streamed reply is silent: the limit the rule header states.
+    "empty_model_response": {"oa_empty", "an_empty"},
+    "context_bloat": {"ag_bloat"},
+    "cascading_tool_failure": {"ag_cascade"},
+    "early_tool_failure": {"ag_early", "ag_recover", "ag_one_tool", "ag_cascade"},
+    "repeated_credential_reads": {"lb_creds3"},
+    "skill_digest_unverified": {"acs_false"},
+}
+bad = 0
+for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):
+    label = "old analyzer" if setting else "default analyzer"
+    for name, want in EXPECT.items():
+        sql = (Q / f"{name}.sql").read_text().replace("otel.otel_traces", f"{DB}.otel_traces")
+        sql = sql.rstrip().rstrip(";") + setting + " FORMAT JSONEachRow"
+        rows = [json.loads(x) for x in ch(sql).splitlines()]
+        got = {svc.get(r["trace_id"], "?") for r in rows}
+        ok = got == want
+        bad += not ok
+        print(f"{'PASS' if ok else 'FAIL'} {name} ({label}): {sorted(got)}"
+              + ("" if ok else f"  expected {sorted(want)}"))
+        if not setting and "-v" in sys.argv:
+            for r in rows:
+                print("   ", json.dumps({k: v for k, v in r.items() if k not in ("rule_id",)})[:300])
+print("ClickHouse", ch("SELECT version()").strip())
+sys.exit(1 if bad else 0)
