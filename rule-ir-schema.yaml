@@ -447,10 +447,14 @@ otel_b_additions:
       Judged on the one span of the group (the trace) that matches `span` and starts last; `condition`
       is a field condition on that span. A span that lacks the field fails the condition. `span:
       inference` means gen_ai.operation.name in chat, text_completion, generate_content. Used by
-      cut_short_generation_answered, next to a condition on the root span.
+      cut_short_generation_answered, next to a condition on the root span. With
+      skip_nested_in_same_span_type: true, a span whose parent also matches `span` is not a candidate:
+      one call recorded by two instrumentations (OpenLIT's chat span with the Anthropic SDK's own
+      chat span inside it) counts once, as the outer span.
     example:
       last_span_in_trace:
         span: inference
+        skip_nested_in_same_span_type: true
         condition:
           field: gen_ai.response.finish_reasons
           contains_any: cut_short_reasons
