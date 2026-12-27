@@ -109,7 +109,23 @@ span("cs_root_and_sub", "sub", "invoke_agent", parent="root",
      attrs={"gen_ai.operation.name": "invoke_agent", "trustabl.exit_reason": "final_answer"}, ago=10)
 cs_root("cs_old", ago=OLD); cs_chat("cs_old", "c1", ["length"], OLD + 5)         # silent: outside lookback
 cs_root("cs_empty_array"); cs_chat("cs_empty_array", "c1", [], 30)              # edge: empty array, silent
-cs_root("cs_unknown"); cs_chat("cs_unknown", "c1", ["max_tokens"], 30)          # edge: provider's own spelling, silent
+for t, r in (("cs_anthropic", ["max_tokens"]), ("cs_gemini", ["MAX_TOKENS"]),
+             ("cs_mistral_ctx", ["model_length"]), ("cs_responses", ["max_output_tokens"])):
+    cs_root(t)
+    cs_chat(t, "c1", r, 30)                                                     # fires: provider spelling
+cs_root("cs_unknown"); cs_chat("cs_unknown", "c1", ["end_turn"], 30)            # edge: a normal stop, silent
+cs_root("cs_mixed_case"); cs_chat("cs_mixed_case", "c1", ["Max_Tokens"], 30)     # edge: exact match only, silent
+cs_root("cs_refusal"); cs_chat("cs_refusal", "c1", ["refusal"], 30)             # edge: not listed yet, silent
+# One call recorded twice: OpenLIT's chat span, and inside it the Anthropic SDK's own chat span
+# (anthropic.messages.create), which starts later and has no finish_reasons.
+SDK = {"gen_ai.operation.name": "chat", "anthropic.message.stop_reason": "max_tokens"}
+cs_root("cs_sdk_nested"); cs_chat("cs_sdk_nested", "c1", ["max_tokens"], 30)     # fires: outer span judged
+span("cs_sdk_nested", "c1sdk", "anthropic.messages.create", parent="c1", attrs=SDK, ago=29.9)
+cs_root("cs_sdk_nested_ok"); cs_chat("cs_sdk_nested_ok", "c1", ["max_tokens"], 40)  # silent: redone by c2
+span("cs_sdk_nested_ok", "c1sdk", "anthropic.messages.create", parent="c1", attrs=SDK, ago=39.9)
+cs_chat("cs_sdk_nested_ok", "c2", ["end_turn"], 30)
+span("cs_sdk_nested_ok", "c2sdk", "anthropic.messages.create", parent="c2",
+     attrs={"gen_ai.operation.name": "chat", "anthropic.message.stop_reason": "end_turn"}, ago=29.9)
 
 # ======================================================================= credential_in_span_identity
 SECRET = "S3cr3tTokenValue9f2c"
@@ -441,9 +457,10 @@ CASES = {
     "cut_short_generation_answered": (key_run, "cs_", {
         "cs_length", "cs_interrupted", "cs_error", "cs_content_filter", "cs_multi", "cs_generate",
         "cs_completion", "cs_by_name", "cs_bare", "cs_comma", "cs_after_ok_calls", "cs_order",
-        "cs_root_and_sub"},
+        "cs_root_and_sub", "cs_anthropic", "cs_gemini", "cs_mistral_ctx", "cs_responses", "cs_sdk_nested"},
         {"cs_multi": {"cut_short": "['content_filter']"}, "cs_length": {"run_id": "cs_length"},
-         "cs_comma": {"cut_short": "['length']"}}),
+         "cs_comma": {"cut_short": "['length']"}, "cs_anthropic": {"cut_short": "['max_tokens']"},
+         "cs_gemini": {"cut_short": "['MAX_TOKENS']"}}),
     "credential_in_span_identity": (key_trace_field, "ci_", {
         "ci_userinfo/url.full", "ci_token_user/url.full", "ci_api_key/url.full", "ci_token_q/url.full",
         "ci_sig/url.full", "ci_key/url.full", "ci_path_token/url.full", "ci_path_token_q/url.full",
@@ -498,9 +515,11 @@ CASES = {
 # name, query, text to replace in the query, replacement, expected keys to disappear (None: replace nothing)
 VARIANTS = [
     ("cut_short_generation_answered", "cut_short_generation_answered",
-     "['length', 'interrupted', 'error', 'content_filter'] AS cut_short_reasons",
+     "['length', 'max_tokens', 'MAX_TOKENS', 'model_length', 'max_output_tokens', 'interrupted', 'error',\n"
+     "   'content_filter'] AS cut_short_reasons",
      "['length'] AS cut_short_reasons",
-     {"cs_interrupted", "cs_error", "cs_content_filter", "cs_multi", "cs_after_ok_calls"}),
+     {"cs_interrupted", "cs_error", "cs_content_filter", "cs_multi", "cs_after_ok_calls",
+      "cs_anthropic", "cs_gemini", "cs_mistral_ctx", "cs_responses", "cs_sdk_nested"}),
     ("tool_egress_internal_address", "tool_egress_internal_address",
      "CAST([], 'Array(String)') AS allowed_ranges", "['10.0.0.0/8', '::1/128'] AS allowed_ranges",
      {"te_10", "te_v6_loop", "te_bracket", "te_server_addr", "te_nat64_10", "te_zone_loop", "te_zone_mapped"}),
