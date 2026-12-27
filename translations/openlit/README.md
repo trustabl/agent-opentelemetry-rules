@@ -230,6 +230,8 @@ span start time, because the budget span carries no `trustabl.step_index`. Non-n
 - `cut_short_generation_answered` judges only the last inference span of the trace (by start time),
   and only when the `invoke_agent` span carrying `exit_reason` is the trace root (`ParentSpanId = ''`).
   `gen_ai.response.finish_reasons` arrives as JSON text; a bare or comma-separated value is read too.
+  Reasons are compared exactly, so the `WITH` list carries providers' output-limit spellings beside
+  the spec's (`max_tokens`, `MAX_TOKENS`, `model_length`, `max_output_tokens`).
 - `credential_in_span_identity` returns the span, the field and the kind of match (`userinfo`,
   `query_key`, `path_token`) and never the value. It captures the value and filters it (RE2 has no
   lookahead), so telemetry already redacted per the OTel `url.full` convention is silent: userinfo
