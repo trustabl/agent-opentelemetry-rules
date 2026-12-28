@@ -42,23 +42,65 @@ def anthropic_calls(models):
             c.messages.create(model=m, max_tokens=64, messages=[{"role": "user", "content": "hi"}])
 
 
-def agent_run(plan, bloat=False):
-    from agents import Agent, OpenAIChatCompletionsModel, Runner, function_tool
-    from openai import AsyncOpenAI
+def make_tool(name, host_span=False):
+    """A function tool; _fail tools raise. host_span: the tool body also records the call in its own
+    execute_tool span, as an app with its own tracing decorator would, so the call is recorded twice
+    (the host's span inside OpenLIT's)."""
+    from agents import function_tool
 
-    def make(name):
-        def fn(q: str) -> str:
+    def fn(q: str) -> str:
+        def body():
             if name.endswith("_fail"):
                 raise RuntimeError(f"{name} upstream unavailable")
             return f"{name} ok"
-        fn.__name__ = name
-        return function_tool(fn, name_override=name)
+        if not host_span:
+            return body()
+        with tracer.start_as_current_span(f"execute_tool {name}", attributes={
+                "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name}) as s:
+            try:
+                return body()
+            except Exception as e:
+                s.set_attribute("error.type", type(e).__name__)
+                raise
+    fn.__name__ = name
+    return function_tool(fn, name_override=name)
 
-    tools = [make(n) for n in dict.fromkeys(plan)]
+
+def make_agent(name, plan, tools=(), bloat=False, host_span=False):
+    from agents import Agent, OpenAIChatCompletionsModel
+    from openai import AsyncOpenAI
+    steps = [n for step in plan for n in step.split("+")]
+    own = [make_tool(n, host_span) for n in dict.fromkeys(steps) if n not in {t.name for t in tools}]
     model = OpenAIChatCompletionsModel(model=("agent-bloat:" if bloat else "agent:") + ",".join(plan),
                                        openai_client=AsyncOpenAI(base_url=MOCK))
-    agent = Agent(name="support", instructions="Help.", tools=tools, model=model)
-    asyncio.run(Runner.run(agent, "Look this up."))
+    return Agent(name=name, instructions="Help.", tools=list(tools) + own, model=model)
+
+
+def agent_run(plan, bloat=False, host_span=False):
+    from agents import Runner
+    asyncio.run(Runner.run(make_agent("support", plan, bloat=bloat, host_span=host_span), "Look this up."))
+
+
+def subagent_run(orchestrator_plan, workers):
+    """An orchestrator whose tools are sub-agents (Agent.as_tool); workers: {tool name: worker plan}."""
+    from agents import Runner
+    tools = [make_agent(f"worker_{n}", plan).as_tool(tool_name=n, tool_description=f"Ask {n}.")
+             for n, plan in workers.items()]
+    asyncio.run(Runner.run(make_agent("orchestrator", orchestrator_plan, tools=tools), "Sort this out."))
+
+
+def export_twice():
+    """Export every span marked e2e.export_twice a second time, as an exporter retry after a lost
+    acknowledgement does: the receiver stores the same (TraceId, SpanId) twice."""
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace import SpanProcessor
+    exp = OTLPSpanExporter(endpoint=os.environ.get("E2E_OTLP_ENDPOINT", "http://127.0.0.1:4318") + "/v1/traces")
+
+    class Again(SpanProcessor):
+        def on_end(self, span):
+            if span.attributes.get("e2e.export_twice"):
+                exp.export([span])
+    trace.get_tracer_provider().add_span_processor(Again())
 
 
 def manual_tools(kind):
@@ -68,10 +110,14 @@ def manual_tools(kind):
     with tracer.start_as_current_span("invoke_agent e2e", attributes={"gen_ai.operation.name": "invoke_agent"}):
         reads = {"creds3": [["credentials"], ["credentials", "pii"], ["credentials"]],
                  "creds2": [["credentials"], ["credentials"]],
+                 "creds2_dup": [["credentials"], ["credentials"]],
                  "pii3": [["pii"], ["pii"], ["pii"]]}[kind]
+        if kind.endswith("_dup"):
+            export_twice()
         for i, classes in enumerate(reads):
             with tracer.start_as_current_span("execute_tool read_file", attributes={
-                    "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": f"read_{i}"}) as s:
+                    "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": f"read_{i}",
+                    **({"e2e.export_twice": True} if kind.endswith("_dup") and i == 0 else {})}) as s:
                 mark_constraint(s, {"trustabl.constraint.decision": "deny" if i == 1 else "allow",
                                     "trustabl.constraint.data_class": classes})
 
@@ -105,10 +151,18 @@ S = {
     "ag_one_tool": lambda: agent_run(["db_fail", "db_fail", "db_fail"]),
     "ag_early": lambda: agent_run(["auth_fail", "db_ok"]),
     "ag_clean": lambda: agent_run(["db_ok", "crm_ok"]),
+    # review of PR #25: per agent, and one call counted once
+    "ag_fanout": lambda: subagent_run(["w_db+w_crm+w_kb"], {"w_db": ["db_fail"], "w_crm": ["crm_fail"],
+                                                            "w_kb": ["kb_fail"]}),
+    "ag_sub_streak": lambda: subagent_run(["w_ops", "notify_ok"], {"w_ops": ["db_fail", "crm_fail", "db_fail"]}),
+    "ag_host_dup": lambda: agent_run(["search_ok", "db_fail", "crm_fail"], host_span=True),
+    "an_bloat2": lambda: anthropic_calls(["claude-tokens-1000", "claude-tokens-4000"]),
+    "an_bloat3": lambda: anthropic_calls(["claude-tokens-1000", "claude-tokens-2000", "claude-tokens-4000"]),
     # repeated_credential_reads (labels SDK) / skill_digest_unverified (ACS names)
     "lb_creds3": lambda: manual_tools("creds3"),
     "lb_creds2": lambda: manual_tools("creds2"),
     "lb_pii3": lambda: manual_tools("pii3"),
+    "lb_creds2_dup": lambda: manual_tools("creds2_dup"),
     "acs_false": lambda: skill(False),
     "acs_true": lambda: skill(True),
     "acs_absent": lambda: skill(None),

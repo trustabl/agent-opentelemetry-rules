@@ -31,11 +31,11 @@ It is not part of `run_all.py`: it needs the three services running.
 |---|---|---|
 | `truncation_loop` | two `length` finishes (OpenAI), two `max_tokens` finishes (Anthropic) | one truncation, normal stops |
 | `empty_model_response` | empty `stop` (OpenAI), empty `end_turn` (Anthropic) | normal replies, streamed replies (OpenLIT writes no `output_tokens` for them) |
-| `context_bloat` | an agent run whose prompt grows 2000 → 8000 tokens | the same run at a flat 1500 |
-| `cascading_tool_failure` | an agent run ending in 3 failures across 2 tools | recovery, one tool failing 3 times |
-| `early_tool_failure` | runs whose first or second tool call failed | a clean run |
-| `repeated_credential_reads` | 3 tool calls labelled `credentials` with the labels SDK's `mark_constraint` | 2 such calls, 3 `pii` calls |
-| `skill_digest_unverified` | an `acs.skill.load` span with the boolean `acs.skill.digest_verified = false` | `true`, absent |
+| `context_bloat` | an agent run whose prompt grows 2000 → 8000 tokens; three Anthropic calls growing 1000 → 4000 | the same run at a flat 1500; two Anthropic calls (each also written by the Anthropic SDK's own span inside OpenLIT's) |
+| `cascading_tool_failure` | an agent run ending in 3 failures across 2 tools; a sub-agent (`Agent.as_tool`) ending in 3 failures before its orchestrator's next call succeeds | recovery, one tool failing 3 times, three sub-agents run in parallel that fail once each, 2 failures each also written by the app's own `execute_tool` span |
+| `early_tool_failure` | runs whose first or second tool call failed, counting a call the app also recorded once | a clean run, a fan-out whose first calls are the sub-agent calls |
+| `repeated_credential_reads` | 3 tool calls labelled `credentials` with the labels SDK's `mark_constraint` | 2 such calls, 3 `pii` calls, 2 calls one of which is exported twice |
+| `skill_digest_unverified` (shadow) | an `acs.skill.load` span with the boolean `acs.skill.digest_verified = false` | `true`, absent |
 
 Tool spans for the three tool rules come from OpenLIT's OpenAI Agents instrumentation (failed tools
 carry `error.type = "Error running tool (non-fatal)"`). The credential and skill spans are made by
@@ -57,6 +57,14 @@ the host with the OpenTelemetry SDK, as an app would.
 Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
 
 ## Last run
+
+28 Dec 2026, after review of PR #25 (per-agent grouping, one call counted once): the same versions
+as below, all 28 scenarios rerun. All seven queries hit exactly their expected scenarios with both
+analyzers. On the same stored data, the queries before the change also fired on `ag_fanout` and
+`ag_host_dup` (cascading), `an_bloat2` (context_bloat) and `lb_creds2_dup` (credential reads), and
+missed `ag_sub_streak` (cascading) and `ag_host_dup` (early). OpenLIT 1.45.1 puts a sub-agent run
+by `Agent.as_tool` under the tool's `execute_tool` span: `invoke_agent`, then the sub-agent's
+`invoke_agent <name>` with its own `gen_ai.agent.id`, then its turns and tool calls.
 
 26 Dec 2026: openlit 1.45.1, openai 3.76.1, anthropic 2.25.0, openai-agents 0.30.0; receiver built
 from openlit/openlit commit `eb6bd93a` with one local change, the `modernc.org/sqlite` blank import

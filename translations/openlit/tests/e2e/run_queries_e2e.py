@@ -28,9 +28,16 @@ EXPECT = {
     # OpenLIT 1.45.1 writes no output_tokens for a streamed reply without usage, so an empty
     # streamed reply is silent: the limit the rule header states.
     "empty_model_response": {"oa_empty", "an_empty"},
-    "context_bloat": {"ag_bloat"},
-    "cascading_tool_failure": {"ag_cascade"},
-    "early_tool_failure": {"ag_early", "ag_recover", "ag_one_tool", "ag_cascade"},
+    # an_bloat2 is two Anthropic calls, each also written by the Anthropic SDK inside OpenLIT's span:
+    # silent (two calls, not four).
+    "context_bloat": {"ag_bloat", "an_bloat3"},
+    # ag_fanout: three sub-agents fail once each (silent, per agent); ag_sub_streak: a sub-agent ends
+    # in three failures before its orchestrator's next call succeeds (fires for the sub-agent);
+    # ag_host_dup: two failures, each also written by the app's own execute_tool span (silent).
+    "cascading_tool_failure": {"ag_cascade", "ag_sub_streak"},
+    "early_tool_failure": {"ag_early", "ag_recover", "ag_one_tool", "ag_cascade", "ag_sub_streak",
+                           "ag_host_dup"},
+    # lb_creds2_dup: two reads, one exported twice (silent).
     "repeated_credential_reads": {"lb_creds3"},
     "skill_digest_unverified": {"acs_false"},
 }
