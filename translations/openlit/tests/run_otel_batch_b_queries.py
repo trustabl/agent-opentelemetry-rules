@@ -126,6 +126,11 @@ span("cs_sdk_nested_ok", "c1sdk", "anthropic.messages.create", parent="c1", attr
 cs_chat("cs_sdk_nested_ok", "c2", ["end_turn"], 30)
 span("cs_sdk_nested_ok", "c2sdk", "anthropic.messages.create", parent="c2",
      attrs={"gen_ai.operation.name": "chat", "anthropic.message.stop_reason": "end_turn"}, ago=29.9)
+# One span stored twice (an exporter retry writes the same TraceId and SpanId again).
+cs_root("cs_dup_rows"); cs_root("cs_dup_rows")                                   # fires, one row
+cs_chat("cs_dup_rows", "c1", ["length"], 30); cs_chat("cs_dup_rows", "c1", ["length"], 30)
+cs_root("cs_dup_redone"); cs_chat("cs_dup_redone", "c1", ["length"], 40)          # silent: c2 redid it
+cs_chat("cs_dup_redone", "c2", ["stop"], 30); cs_chat("cs_dup_redone", "c2", ["stop"], 30)
 
 # ======================================================================= credential_in_span_identity
 SECRET = "S3cr3tTokenValue9f2c"
@@ -457,7 +462,8 @@ CASES = {
     "cut_short_generation_answered": (key_run, "cs_", {
         "cs_length", "cs_interrupted", "cs_error", "cs_content_filter", "cs_multi", "cs_generate",
         "cs_completion", "cs_by_name", "cs_bare", "cs_comma", "cs_after_ok_calls", "cs_order",
-        "cs_root_and_sub", "cs_anthropic", "cs_gemini", "cs_mistral_ctx", "cs_responses", "cs_sdk_nested"},
+        "cs_root_and_sub", "cs_anthropic", "cs_gemini", "cs_mistral_ctx", "cs_responses", "cs_sdk_nested",
+        "cs_dup_rows"},
         {"cs_multi": {"cut_short": "['content_filter']"}, "cs_length": {"run_id": "cs_length"},
          "cs_comma": {"cut_short": "['length']"}, "cs_anthropic": {"cut_short": "['max_tokens']"},
          "cs_gemini": {"cut_short": "['MAX_TOKENS']"}}),
@@ -590,6 +596,8 @@ def main():
             for secret in (SECRET, TOK40):
                 if secret in blob:
                     problems.append("a row copied the credential value")
+        if name == "cut_short_generation_answered" and len(by_key.get("cs_dup_rows", [])) != 1:
+            problems.append("cs_dup_rows should give one row")
         if name == "approval_timeout_then_executed" and len(by_key.get("ap_two/o1", [])) != 1:
             problems.append("ap_two should give one row")
         bad += bool(problems)
