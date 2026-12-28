@@ -52,6 +52,8 @@ inference AS (
 last_inference AS (
   -- One model call recorded twice (an instrumentation's span with a provider SDK's own span inside
   -- it) is judged by the outer span: an inference span whose parent is an inference span is skipped.
+  -- A span stored twice (same TraceId and SpanId) is the same last span; the final GROUP BY gives
+  -- one row per run however many copies of the root or the span there are.
   SELECT
     TraceId,
     argMax(raw_reasons, Timestamp) AS raw_reasons
