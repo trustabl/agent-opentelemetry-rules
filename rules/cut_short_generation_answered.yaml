@@ -40,8 +40,10 @@
 #     com.anthropic.sdk.python) emits its own anthropic.messages.create span, gen_ai.operation.name
 #     chat, inside OpenLIT's chat span; it starts later and has no gen_ai.response.finish_reasons
 #     (its stop reason is anthropic.message.stop_reason), so without the skip it was the "last"
-#     span and every Anthropic run was silent. A run with several agents judges the trace's last inference span, whichever
-#     agent made it.
+#     span and every Anthropic run was silent. A span stored twice (same trace id and span id, as
+#     an exporter retry writes it) counts once: it is the same last span, and the result is one row
+#     per run. A run with several agents judges the trace's last inference span, whichever agent
+#     made it.
 #   - A position can be any of the reasons: one cut-short generation among several candidates
 #     counts. The comparison is exact, so each provider's spelling of an output-limit stop is
 #     listed: length (the spec's, OpenAI's, Mistral's), max_tokens (Anthropic, Bedrock Converse),
