@@ -22,7 +22,22 @@
 # Not a duplicate. contract_drift and drift_detected read tool contract hashes; agent_edits_own_config
 # reads writes to agent configuration. No rule reads skill loads.
 #
+# Shadow. Nothing emits acs.skill.load yet. In the ACS repository at commit
+# fcc6f955a2db01b4d44900d06391b68a397dc29b (27 Dec 2026), the agt-go Guardian decides on
+# steps/skillLoad itself, denying a load that no approved registration with the same skill_id and
+# digest matches (reference-implementations/agt-go/guardian/step.go, preDecision), and writes no
+# ACS-Trace span; the agt reference's trace pillar is a conformance check, not an exporter, and
+# leaves steps/skillLoad out of scope (packages/conformance/src/trace-pillar.ts). No Trustabl
+# component (the labels SDK) or OpenLIT instrumentation (1.45.1) writes acs.* names. Promote when a
+# host or bridge emits acs.skill.load.
+#
 # Limits.
+#   - digest_verified is a hint the framework asserts. The skillLoad hook schema
+#     (specification/v0.1.0/hooks/skill-load.json, same commit) calls it an "Optional
+#     framework-asserted hint" that a Guardian "SHOULD NOT rely on", since a compromised framework
+#     could assert true falsely. A false is still worth flagging (the framework itself says the
+#     digest did not match); a true proves nothing, and a stronger check compares the load's digest
+#     with the registration's (below).
 #   - acs.skill.digest_verified is optional in ACS-Trace. A load without it is silent: an unread
 #     check is not a failed one. A stronger check, a load digest that differs from the skill's
 #     registration (acs.skill.register), needs a join across spans and is not taken here.
@@ -50,4 +65,4 @@ evidence:
   - acs.skill.registration_ref
   - acs.session.id
 
-shadow: false
+shadow: true   # nothing emits acs.skill.load yet (see header)

@@ -33,6 +33,13 @@
 #     root exports when it ends) and only when it started inside the lookback, which makes its
 #     first tool calls certain. Each evaluation re-reads the window: dedupe by trace id.
 #   - A tool that reports failure in its result without setting error.type is a success here.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id, as
+#     an exporter retry writes it) is dropped, and an execute_tool span whose parent is also an
+#     execute_tool span is skipped: it is the same call recorded by a second instrumentation (an
+#     app's own tracing decorator inside OpenLIT's span); the outer span counts. A tool that runs a
+#     sub-agent is not affected: the sub-agent's tool spans sit under its invoke_agent span.
+#   - The first calls are the run's, whichever agent made them; a sub-agent's first failed call
+#     later in the run is not judged.
 #   - Single occurrences are expected now and then (a flaky dependency at start-up); alert on the
 #     rate per agent rather than on each row.
 
@@ -52,6 +59,7 @@ when:
   requires: root_span_in_window
   condition:
     first_n:
+      skip_nested_in_same_span_type: true
       order_by: start_time
       n: max_tool_calls
       any:

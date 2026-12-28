@@ -33,8 +33,17 @@
 #
 # Limits.
 #   - First and last are by span start time. A run is a trace; one agent's calls are grouped by
-#     gen_ai.agent.id so a small sub-agent call does not become the "first" of a big agent. Without
-#     agent ids, every call in the trace is one group.
+#     agent so a small sub-agent call does not become the "first" of a big agent.
+#   - Agent: a span's gen_ai.agent.id or, when it has none, that of its nearest ancestor that has
+#     one. OpenLIT 1.45.1's OpenAI Agents instrumentation writes gen_ai.agent.id on the agent's
+#     invoke_agent span only (each turn is an unnamed invoke_agent under it), so tool and chat spans
+#     take it from there. Spans with no agent in their ancestry are one group per trace. An agent
+#     span older than the lookback is not read, so its calls fall into that group.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id, as
+#     an exporter retry writes it) is dropped, and an inference span whose parent is also an
+#     inference span is skipped: it is the same call recorded twice. The Anthropic Python SDK
+#     (2.25.0) emits its own anthropic.messages.create chat span inside OpenLIT's; the outer counts
+#     (as in cut_short_generation_answered).
 #   - Spans without input_tokens (common for streamed responses) are skipped, so they neither count
 #     toward min_calls nor serve as first or last.
 #   - A run still going can fire, and fire again on later evaluations: dedupe by trace and agent.
@@ -67,6 +76,7 @@ when:
   window: per_trace_id_and_agent_id
   condition:
     first_last_ratio:
+      skip_nested_in_same_span_type: true
       field: gen_ai.usage.input_tokens
       order_by: start_time
       skip_when_not_above: 0

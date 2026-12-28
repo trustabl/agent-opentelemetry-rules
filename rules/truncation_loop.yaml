@@ -36,6 +36,11 @@
 #     instrumentation that does not write it is not seen. A span with no finish reasons does not
 #     count (an unread reason is not a truncation).
 #   - One span counts once, however many of its generations (choices) were truncated.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id, as
+#     an exporter retry writes it) is dropped, and an inference span whose parent is also an
+#     inference span is skipped: it is the same call recorded twice. The Anthropic Python SDK
+#     (2.25.0) emits its own anthropic.messages.create chat span inside OpenLIT's; the outer counts
+#     (as in cut_short_generation_answered).
 #   - Only output-limit reasons count. content_filter, interrupted and error are not truncation at
 #     the output limit and are left to cut_short_generation_answered.
 #   - A run is a trace. A run split across traces is judged trace by trace; a trace holding several
@@ -67,6 +72,7 @@ when:
   window: per_trace_id
   condition:
     count_where:
+      skip_nested_in_same_span_type: true
       field: gen_ai.response.finish_reasons
       contains_any_casefold: truncation_reasons
     gte: min_truncations

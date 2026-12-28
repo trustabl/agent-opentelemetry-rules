@@ -10,9 +10,19 @@
 # tools: every tool the agent switches to is broken, usually because of a shared upstream dependency
 # (database, API gateway, network). It is not retry_storm (one tool) or thrashing (alternation).
 #
-# Fires per run (trace) whose execute_tool spans, ordered by start time, END in a streak of at least
-# min_failures failed calls (error.type set) spanning at least min_distinct_tools tool names. A
-# streak broken by a success is not counted, so an agent that recovered is not flagged.
+# Fires per agent in a run (trace) whose execute_tool spans, ordered by start time, END in a streak
+# of at least min_failures failed calls (error.type set) spanning at least min_distinct_tools tool
+# names. A streak broken by a success is not counted, so an agent that recovered is not flagged.
+#
+# Per agent, not per trace. Three sub-agents that each had one failed call are three agents with one
+# failure each, not a cascade, and a sub-agent whose own calls all failed fires even if its
+# orchestrator's next call succeeded. Dunetrace judges a run, and its OTLP ingest makes the trace the
+# run and service.name the agent (services/ingest/ingest_svc/otel.py at commit
+# a8c88286f895dce202ec77828f715b81327b6a58, 24 Dec 2026), so it does not split sub-agents; tracesig
+# counts per session with an optional group_by field (docs/rule-spec.md, frequency). Taken per
+# agent here because a fan-out orchestrator is where the per-trace reading misfires: in a real
+# OpenLIT run (tests/e2e, ag_fanout) three sub-agents started in parallel, each failed once, and
+# the per-trace streak read three failures across three tools.
 #
 # Names. error.type, gen_ai.tool.name and gen_ai.operation.name are standard OpenTelemetry names,
 # read as tool_error_result_answered reads them (a tool call failed when error.type is set). No
@@ -28,7 +38,17 @@
 #     by span id.
 #   - A run is a trace. A run still going is judged on the calls so far: it fires while the streak
 #     lasts and stops firing once a call succeeds. Each evaluation re-reads the window: dedupe by
-#     trace id.
+#     trace id and agent id.
+#   - Agent: a span's gen_ai.agent.id or, when it has none, that of its nearest ancestor that has
+#     one. OpenLIT 1.45.1's OpenAI Agents instrumentation writes gen_ai.agent.id on the agent's
+#     invoke_agent span only (each turn is an unnamed invoke_agent under it), so tool and chat spans
+#     take it from there. Spans with no agent in their ancestry are one group per trace. An agent
+#     span older than the lookback is not read, so its calls fall into that group.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id, as
+#     an exporter retry writes it) is dropped, and an execute_tool span whose parent is also an
+#     execute_tool span is skipped: it is the same call recorded by a second instrumentation (an
+#     app's own tracing decorator inside OpenLIT's span); the outer span counts. A tool that runs a
+#     sub-agent is not affected: the sub-agent's tool spans sit under its invoke_agent span.
 #   - A tool that reports failure in its result without setting error.type is a success here.
 #   - The OpenLIT query reads the spans inside its lookback; a streak that started before it is
 #     counted from the lookback's start.
@@ -48,9 +68,10 @@ params:
 
 when:
   span: execute_tool
-  window: per_trace_id
+  window: per_trace_id_and_agent_id
   condition:
     trailing_streak:
+      skip_nested_in_same_span_type: true
       order_by: start_time
       field: error.type
       present: true
