@@ -692,31 +692,42 @@ ingest (see OTEL-E).
 ## OTEL-E: run-shape, credential and skill rules
 
 Five rules, each from one source (idea only, no code or rule text copied; sources, quotes and limits
-in each header). None adds a `trustabl.*` key or touches the labels spec.
+in each header). None adds a `trustabl.*` key or touches the labels spec. Four are active;
+`skill_digest_unverified` is shadow until something emits `acs.skill.load`.
 
-| Rule | Severity | Fix class | Source | Reads |
-|---|---|---|---|---|
-| [`context_bloat`](rules/context_bloat.yaml) | medium | `agent.prune_context` | Dunetrace `CONTEXT_BLOAT` (static mode) | `gen_ai.usage.input_tokens` |
-| [`cascading_tool_failure`](rules/cascading_tool_failure.yaml) | high | `agent.handle_tool_errors` | Dunetrace `CASCADING_TOOL_FAILURE` | `error.type`, `gen_ai.tool.name` |
-| [`early_tool_failure`](rules/early_tool_failure.yaml) | medium | `agent.fix_setup` | Dunetrace `FIRST_STEP_FAILURE` (tool trigger) | `error.type` |
-| [`repeated_credential_reads`](rules/repeated_credential_reads.yaml) | medium | `policy.restrict_credential_access` | tracesig TS-ANO-004 | `trustabl.constraint.data_class` |
-| [`skill_digest_unverified`](rules/skill_digest_unverified.yaml) | high | `policy.pin_skill_digest` | OWASP ACS-Trace `acs.skill.load` | `acs.skill.digest_verified` |
+| Rule | Severity | Fix class | Source | Reads | Shadow |
+|---|---|---|---|---|---|
+| [`context_bloat`](rules/context_bloat.yaml) | medium | `agent.prune_context` | Dunetrace `CONTEXT_BLOAT` (static mode) | `gen_ai.usage.input_tokens` | no |
+| [`cascading_tool_failure`](rules/cascading_tool_failure.yaml) | high | `agent.handle_tool_errors` | Dunetrace `CASCADING_TOOL_FAILURE` | `error.type`, `gen_ai.tool.name` | no |
+| [`early_tool_failure`](rules/early_tool_failure.yaml) | medium | `agent.fix_setup` | Dunetrace `FIRST_STEP_FAILURE` (tool trigger) | `error.type` | no |
+| [`repeated_credential_reads`](rules/repeated_credential_reads.yaml) | medium | `policy.restrict_credential_access` | tracesig TS-ANO-004 | `trustabl.constraint.data_class` | no |
+| [`skill_digest_unverified`](rules/skill_digest_unverified.yaml) | high | `policy.pin_skill_digest` | OWASP ACS-Trace `acs.skill.load` | `acs.skill.digest_verified` | yes |
 
 - `context_bloat`: one agent's input tokens grew at least 3x from its first to its last model call,
   with at least 3 calls, a first call of 10+ tokens and a last of 2000+. Dunetrace's baseline mode
   needs stored history and is not taken.
-- `cascading_tool_failure`: the run's tool calls end in 3+ failures across 2+ tools. Only the trailing
-  streak counts, so a run that recovered is silent.
+- `cascading_tool_failure`: one agent's tool calls end in 3+ failures across 2+ tools. Only the
+  trailing streak counts, so an agent that recovered is silent. Judged per agent: three sub-agents
+  that each failed once do not fire (Dunetrace judges the whole run).
 - `early_tool_failure`: one of a finished run's first 2 tool calls failed (setup faults). Dunetrace's
   empty-response trigger is `empty_model_response`'s.
 - `repeated_credential_reads`: 3+ tool calls in a run whose Guard data class includes `credentials`.
   It reads the spec's `trustabl.constraint.data_class`, not the proposed `trustabl.tool.data_class`,
   so it is active wherever the ACS Guardian classifies calls.
-- `skill_digest_unverified`: an ACS-Trace `acs.skill.load` span with `acs.skill.digest_verified` false.
-  The attribute is optional in ACS-Trace; a load without it is silent.
+- `skill_digest_unverified` (shadow): an ACS-Trace `acs.skill.load` span with
+  `acs.skill.digest_verified` false. The attribute is an optional, framework-asserted hint in
+  ACS-Trace; a load without it is silent. Shadow because nothing emits `acs.skill.load` yet: the ACS
+  reference Guardian checks skill digests itself and writes no trace spans.
+
+Agent and duplicates. `context_bloat` and `cascading_tool_failure` group a trace's spans by agent,
+taking `gen_ai.agent.id` from the nearest ancestor that has one (OpenLIT writes it on the agent's
+`invoke_agent` span, not on its chat or tool spans). The five counting rules count one call once: a
+span stored twice (an exporter retry) is read once, and a span inside a span of the same type (an
+app's own `execute_tool` span inside OpenLIT's, the Anthropic SDK's chat span inside OpenLIT's) is
+skipped. Both came from review of PR #25.
 
 New IR forms (`first_last_ratio`, `trailing_streak`, `first_n`, `root_span_in_window`, `eq_casefold`,
-the `per_trace_id_and_agent_id` window) are in `rule-ir-schema.yaml` under `otel_e_additions`. Tested
+the `per_trace_id_and_agent_id` window, `skip_nested_in_same_span_type`) are in `rule-ir-schema.yaml` under `otel_e_additions`. Tested
 in chdb 4.5.1 and 2.0.4 with both analyzers (`translations/openlit/tests/run_otel_batch_e_queries.py`),
 and, with the two OTEL-D rules, end to end: OpenLIT's Python SDK against a scripted model server,
 through OpenLIT's own `otlp-receiver` built from source, into ClickHouse 24.4.1; each query hit

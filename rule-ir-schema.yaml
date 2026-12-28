@@ -872,9 +872,30 @@ otel_e_additions:
   when.window per_trace_id_and_agent_id:
     type: window value
     description: >
-      Groups the spans of a trace by gen_ai.agent.id; spans without an agent id form one group per
-      trace. Used where one agent's calls must not mix with a sub-agent's.
-    used_by: context_bloat
+      Groups the spans of a trace by agent: a span's gen_ai.agent.id or, when it has none, that of
+      its nearest ancestor (by parent span id) that has one. Instrumentations write the id on the
+      agent's invoke_agent span, not on its chat and tool spans (OpenLIT 1.45.1). Spans with no
+      agent in their ancestry form one group per trace. Used where one agent's calls must not mix
+      with a sub-agent's.
+    used_by: context_bloat, cascading_tool_failure
+
+  when.condition.*.skip_nested_in_same_span_type:
+    type: flag (on count_where, trailing_streak, first_n, first_last_ratio)
+    description: >
+      A span whose parent also matches `span` is not counted: one call recorded by two
+      instrumentations (an app's own execute_tool span inside OpenLIT's; the Anthropic Python SDK's
+      chat span inside OpenLIT's) counts once, as the outer span. PR #26 proposes the same flag on
+      last_span_in_trace (cut_short_generation_answered). Independently of the flag, a row that
+      repeats a span already read (same trace id and span id, as an exporter retry writes it) is
+      read once by every counting form.
+    example:
+      count_where:
+        skip_nested_in_same_span_type: true
+        field: trustabl.constraint.data_class
+        contains_any: data_classes
+      gte: min_reads
+    used_by: context_bloat, cascading_tool_failure, early_tool_failure, repeated_credential_reads,
+      truncation_loop
 
   when.condition.first_last_ratio:
     type: object
