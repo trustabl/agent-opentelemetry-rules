@@ -16,7 +16,8 @@
 # of input (prompt) tokens across all modalities. This value SHOULD include cached tokens", so the
 # ratio means the same for providers that cache and those that do not.
 #
-# Fires per agent in a run (trace and gen_ai.agent.id; one group when no agent id is written) whose
+# Fires per agent in a run (trace and agent: the span's gen_ai.agent.id or its nearest ancestor's;
+# one group when none is found) whose
 # inference spans (chat, text_completion, generate_content) with input_tokens above 0 number at
 # least min_calls, whose first such span has at least min_first_tokens, whose last has at least
 # min_last_tokens, and where last / first >= growth_factor. The agent is accumulating tool output,
@@ -37,7 +38,8 @@
 #   - Agent: a span's gen_ai.agent.id or, when it has none, that of its nearest ancestor that has
 #     one. OpenLIT 1.45.1's OpenAI Agents instrumentation writes gen_ai.agent.id on the agent's
 #     invoke_agent span only (each turn is an unnamed invoke_agent under it), so tool and chat spans
-#     take it from there. Spans with no agent in their ancestry are one group per trace. An agent
+#     take it from there. Its value is a Python object id that is new for every agent run, so on
+#     OpenLIT the group is one run of an agent: an agent handed control twice is two groups. Spans with no agent in their ancestry are one group per trace. An agent
 #     span older than the lookback is not read, so its calls fall into that group.
 #   - One call counts once. A row that repeats a span already read (same trace id and span id, as
 #     an exporter retry writes it) is dropped, and an inference span whose parent is also an

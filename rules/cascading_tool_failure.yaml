@@ -42,7 +42,8 @@
 #   - Agent: a span's gen_ai.agent.id or, when it has none, that of its nearest ancestor that has
 #     one. OpenLIT 1.45.1's OpenAI Agents instrumentation writes gen_ai.agent.id on the agent's
 #     invoke_agent span only (each turn is an unnamed invoke_agent under it), so tool and chat spans
-#     take it from there. Spans with no agent in their ancestry are one group per trace. An agent
+#     take it from there. Its value is a Python object id that is new for every agent run, so on
+#     OpenLIT the group is one run of an agent: an agent handed control twice is two groups. Spans with no agent in their ancestry are one group per trace. An agent
 #     span older than the lookback is not read, so its calls fall into that group.
 #   - One call counts once. A row that repeats a span already read (same trace id and span id, as
 #     an exporter retry writes it) is dropped, and an execute_tool span whose parent is also an
