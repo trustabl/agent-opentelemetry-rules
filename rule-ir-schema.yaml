@@ -874,7 +874,8 @@ otel_e_additions:
     description: >
       Groups the spans of a trace by agent: a span's gen_ai.agent.id or, when it has none, that of
       its nearest ancestor (by parent span id) that has one. Instrumentations write the id on the
-      agent's invoke_agent span, not on its chat and tool spans (OpenLIT 1.45.1). Spans with no
+      agent's invoke_agent span, not on its chat and tool spans (OpenLIT 1.45.1, where the value is
+      new for every agent run, so a group is one run of an agent). Spans with no
       agent in their ancestry form one group per trace. Used where one agent's calls must not mix
       with a sub-agent's.
     used_by: context_bloat, cascading_tool_failure

@@ -1077,9 +1077,10 @@ otel_e_names:
     on_span: invoke_agent, inference, execute_tool
     type: string
     purpose: >
-      Groups one agent's inference spans in context_bloat; evidence elsewhere. OpenLIT 1.45.1's
-      OpenAI Agents instrumentation writes it on agent spans only, not on chat spans, so those runs
-      are judged as one group per trace.
+      Groups one agent's spans in context_bloat and cascading_tool_failure, taken from the span or
+      its nearest ancestor that has it; evidence elsewhere. OpenLIT 1.45.1's OpenAI Agents
+      instrumentation writes it on each agent run's invoke_agent span only, not on chat or tool
+      spans, as a Python object id that is new for every run (not a stable agent identity).
   - name: acs.skill.digest_verified
     on_span: acs.skill.load
     type: boolean (optional in ACS-Trace); OpenLIT's receiver stores it as 'true' or 'false'
