@@ -1,4 +1,4 @@
-"""Run the seven OTEL-D/E OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
+"""Run the ten OTEL-D/E/F OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
 compare each query's hits (mapped to scenario = service.name) with the expected set.
 The only edit to each query is the table name (OpenLIT's default database is `openlit`)."""
 import json
@@ -40,6 +40,14 @@ EXPECT = {
     # lb_creds2_dup: two reads, one exported twice (silent).
     "repeated_credential_reads": {"lb_creds3"},
     "skill_digest_unverified": {"acs_false"},
+    # OTEL-F. md_dated / md_an_dated: dated snapshots of the model asked for (silent); md_an_sub is
+    # one row although the Anthropic SDK's span names the same two models inside OpenLIT's.
+    "served_model_mismatch": {"md_router", "md_cheaper", "md_an_sub"},
+    # ag_thrash_short: two rounds then another tool (silent).
+    "tool_thrashing": {"ag_thrash2", "ag_thrash3"},
+    # handoffs (Agent.handoffs) and agents run as tools (Agent.as_tool), five or six runs; one
+    # delegation each in the _once scenarios; ag_fanout delegates forward only.
+    "delegation_loop": {"ag_handoff_loop", "ag_nested_loop"},
 }
 bad = 0
 for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):

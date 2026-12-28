@@ -89,6 +89,26 @@ def subagent_run(orchestrator_plan, workers):
     asyncio.run(Runner.run(make_agent("orchestrator", orchestrator_plan, tools=tools), "Sort this out."))
 
 
+def handoff_loop(names, steps):
+    """Agents that hand off to each other (Agent.handoffs); every agent's model follows the same
+    plan, so the agent active at step k makes call k."""
+    from agents import Runner
+    agents = {n: make_agent(n, steps) for n in names}
+    for n, a in agents.items():
+        a.handoffs = [b for m, b in agents.items() if m != n]
+    asyncio.run(Runner.run(agents[names[0]], "Sort this out."))
+
+
+def nested_chain(names):
+    """Agent i runs agent i+1 as a tool (Agent.as_tool); names repeat, so the nesting can loop."""
+    from agents import Runner
+    nxt = None
+    for i in range(len(names) - 1, -1, -1):
+        tools = [nxt.as_tool(tool_name=f"w_l{i + 1}", tool_description="Delegate.")] if nxt else []
+        nxt = make_agent(names[i], [f"w_l{i + 1}"] if tools else [], tools=tools)
+    asyncio.run(Runner.run(nxt, "Sort this out."))
+
+
 def export_twice():
     """Export every span marked e2e.export_twice a second time, as an exporter retry after a lost
     acknowledgement does: the receiver stores the same (TraceId, SpanId) twice."""
@@ -158,6 +178,20 @@ S = {
     "ag_host_dup": lambda: agent_run(["search_ok", "db_fail", "crm_fail"], host_span=True),
     "an_bloat2": lambda: anthropic_calls(["claude-tokens-1000", "claude-tokens-4000"]),
     "an_bloat3": lambda: anthropic_calls(["claude-tokens-1000", "claude-tokens-2000", "claude-tokens-4000"]),
+    # OTEL-F: served model, tool thrashing, delegation loop
+    "md_router": lambda: openai_calls(["openrouter/openai/gpt-4o"]),
+    "md_cheaper": lambda: openai_calls(["gpt-5", "gpt-5"]),
+    "md_dated": lambda: openai_calls(["gpt-4o", "gpt-4o"]),
+    "md_an_sub": lambda: anthropic_calls(["claude-opus-4-1"]),
+    "md_an_dated": lambda: anthropic_calls(["claude-sonnet-4-5"]),
+    "ag_thrash2": lambda: agent_run(["search_ok", "kb_ok"] * 3),
+    "ag_thrash3": lambda: agent_run(["search_ok", "kb_ok", "db_ok"] * 3),
+    "ag_thrash_short": lambda: agent_run(["search_ok", "kb_ok"] * 2 + ["db_ok"]),
+    "ag_handoff_loop": lambda: handoff_loop(["triage", "billing"],
+                                            ["transfer_to_billing", "transfer_to_triage"] * 2 + ["transfer_to_billing"]),
+    "ag_handoff_once": lambda: handoff_loop(["triage", "billing"], ["transfer_to_billing"]),
+    "ag_nested_loop": lambda: nested_chain(["triage", "billing"] * 2 + ["triage"]),
+    "ag_nested_once": lambda: nested_chain(["triage", "billing"]),
     # repeated_credential_reads (labels SDK) / skill_digest_unverified (ACS names)
     "lb_creds3": lambda: manual_tools("creds3"),
     "lb_creds2": lambda: manual_tools("creds2"),

@@ -5,14 +5,25 @@ The model name picks the behaviour:
   agent[-bloat]:tool1,tool2,...             call the listed tools one per turn, then answer;
                                             -bloat reports prompt_tokens = 1000 x message count;
                                             tool1+tool2 in one step calls both in the same turn;
-                                            w_* tools are sub-agents and get {"input": ...}
+                                            w_* tools are sub-agents and get {"input": ...};
+                                            transfer_to_* are handoffs and get {}
 Anthropic (/v1/messages): claude-length / claude-empty / claude-ok, and claude-tokens-N (a normal
 reply reporting N input tokens).
+SERVED maps a requested model to the model the reply names (a dated snapshot, or a substitute), for
+both APIs: a normal reply.
 """
 import json
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+# requested model -> model named in the reply
+SERVED = {"gpt-4o": "gpt-4o-2024-08-06",                         # dated snapshot: same model
+          "openrouter/openai/gpt-4o": "anthropic/claude-3-haiku",  # a router's fallback
+          "gpt-5": "gpt-5-mini-2025-08-07",                       # a cheaper model answered
+          "claude-sonnet-4-5": "claude-sonnet-4-5-20250929",      # dated snapshot
+          "claude-opus-4-1": "claude-3-5-haiku-20241022"}         # a proxy's substitute
 
 
 def completion(model, content, finish, prompt, out, tool_calls=None):
@@ -50,6 +61,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(completion(model, "", "stop", 120, 0))
         if model == "mock-ok":
             return self.send(completion(model, "Done.", "stop", 120, 3))
+        if model in SERVED:
+            return self.send(completion(SERVED[model], "Done.", "stop", 120, 3))
         if model.startswith("agent"):
             head, plan = model.split(":", 1)
             plan = [step.split("+") for step in plan.split(",")] if plan else []
@@ -60,6 +73,7 @@ class H(BaseHTTPRequestHandler):
                 # w_* tools are sub-agents (Agent.as_tool), whose one argument is `input`
                 tcs = [{"id": f"call_{done}_{i}", "type": "function",
                         "function": {"name": n, "arguments": json.dumps(
+                            {} if n.startswith("transfer_to_") else
                             {"input" if n.startswith("w_") else "q": f"step {done}"})}}
                        for i, n in enumerate(plan[done])]
                 return self.send(completion(model, None, "tool_calls", prompt, 12, tcs))
@@ -85,6 +99,8 @@ class H(BaseHTTPRequestHandler):
         prompt = 120
         if model.startswith("claude-tokens-"):
             prompt, model_kind = int(model.rsplit("-", 1)[1]), "claude-ok"
+        elif model in SERVED:
+            model_kind, model = "claude-ok", SERVED[model]
         else:
             model_kind = model
         stop, content, out = {"claude-length": ("max_tokens", "The plan is: first", 64),

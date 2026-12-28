@@ -16,7 +16,7 @@ OpenLIT otlp-receiver (src/otlp-receiver, built from source)
 ClickHouse 24.4.1 (the version OpenLIT's docker-compose pins), database `openlit`
         |
         v
-run_queries_e2e.py: the seven queries, table name changed to openlit.otel_traces, default and
+run_queries_e2e.py: the ten queries, table name changed to openlit.otel_traces, default and
 old analyzer; each hit is mapped back to its scenario by service.name
 ```
 
@@ -36,6 +36,9 @@ It is not part of `run_all.py`: it needs the three services running.
 | `early_tool_failure` | runs whose first or second tool call failed, counting a call the app also recorded once | a clean run, a fan-out whose first calls are the sub-agent calls |
 | `repeated_credential_reads` | 3 tool calls labelled `credentials` with the labels SDK's `mark_constraint` | 2 such calls, 3 `pii` calls, 2 calls one of which is exported twice |
 | `skill_digest_unverified` (shadow) | an `acs.skill.load` span with the boolean `acs.skill.digest_verified = false` | `true`, absent |
+| `served_model_mismatch` | a router answering `openrouter/openai/gpt-4o` with `anthropic/claude-3-haiku`; `gpt-5` answered by `gpt-5-mini-2025-08-07`; Anthropic `claude-opus-4-1` answered by `claude-3-5-haiku-20241022` (one row, though the SDK's own span names both models too) | `gpt-4o` answered by `gpt-4o-2024-08-06`, `claude-sonnet-4-5` by `claude-sonnet-4-5-20250929` |
+| `tool_thrashing` | an agent cycling two tools three times, and three tools three times | two rounds of two tools and then another tool |
+| `delegation_loop` | two agents handing off to each other (`Agent.handoffs`) over six runs; agents run as tools (`Agent.as_tool`) nested five deep, alternating | one handoff, one nested call, an orchestrator fanning out to three sub-agents |
 
 Tool spans for the three tool rules come from OpenLIT's OpenAI Agents instrumentation (failed tools
 carry `error.type = "Error running tool (non-fatal)"`). The credential and skill spans are made by
@@ -57,6 +60,13 @@ the host with the OpenTelemetry SDK, as an app would.
 Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
 
 ## Last run
+
+28 Dec 2026, with OTEL-F: the same versions, 40 scenarios. All ten queries hit exactly their
+expected scenarios with both analyzers. What the stored data showed: OpenLIT writes both
+`gen_ai.request.model` and `gen_ai.response.model` for OpenAI and Anthropic, and the Anthropic SDK's
+nested span writes them too; a handoff is an `invoke_agent <target>` span (name, no id) inside the
+source agent's turn, and the target's run is a sibling under the workflow; `gen_ai.agent.id` is new
+for every agent run, even for the same `Agent` object.
 
 28 Dec 2026, after review of PR #25 (per-agent grouping, one call counted once): the same versions
 as below, all 28 scenarios rerun. All seven queries hit exactly their expected scenarios with both
