@@ -734,6 +734,35 @@ through OpenLIT's own `otlp-receiver` built from source, into ClickHouse 24.4.1;
 exactly its expected scenarios (`translations/openlit/tests/e2e/`, not part of `run_all.py`). Not run
 against production traffic.
 
+## OTEL-F: served model, tool thrashing, delegation loop
+
+Three rules, all active, reading only standard OpenTelemetry names (no `trustabl.*` key; the labels
+spec is not touched). Sources, quotes and limits are in each rule header.
+
+| Rule | Severity | Fix class | Source | Reads |
+|---|---|---|---|---|
+| [`served_model_mismatch`](rules/served_model_mismatch.yaml) | medium | `provider.pin_model` | Dunetrace `MODEL_FALLBACK_DRIFT` (idea) | `gen_ai.request.model`, `gen_ai.response.model` |
+| [`tool_thrashing`](rules/tool_thrashing.yaml) | medium | `agent.cap_steps` | Dunetrace `TOOL_THRASHING`, LoopBuster, agent-guard | `gen_ai.tool.name` |
+| [`delegation_loop`](rules/delegation_loop.yaml) | high | `agent.cap_delegation_depth` | Dunetrace `DELEGATION_LOOP` | `gen_ai.agent.name`, `gen_ai.agent.id` |
+
+- `served_model_mismatch`: a call answered by a different model than the one requested, after both
+  names are reduced to a model family so dated snapshots match (`gpt-4o` / `gpt-4o-2024-08-06`).
+  Catches router fallbacks and substitutions. Dunetrace's mid-run downgrade, where the app itself
+  asks for a cheaper model, needs a model ranking and is not taken. Azure deployment names need
+  `aliases`.
+- `tool_thrashing`: one agent's tool calls contain a cycle of 2 to 4 tool names, at least two
+  distinct, repeated 3 times back to back (a two-tool ping-pong over 6 calls, as in Dunetrace).
+  Tool names only, so steady search-then-read work can trip it; the threshold is a parameter.
+- `delegation_loop`: agents hand control back to an agent that had passed it on, 3 or more times in
+  a run (a two-agent ping-pong over five agent runs, Dunetrace's boundary). Reads handoffs and
+  agents run as tools as OpenLIT records them. Agents are told apart by name, because OpenLIT writes
+  a new `gen_ai.agent.id` for every agent run.
+
+New IR forms (`fields_differ` with `normalize: model_family`, `repeating_cycle`,
+`back_delegations`) are in `rule-ir-schema.yaml` under `otel_f_additions`. Tested in chdb 4.5.1 and
+2.0.4 with both analyzers (`translations/openlit/tests/run_otel_batch_f_queries.py`), with mutation
+checks, and end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

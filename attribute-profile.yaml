@@ -1091,3 +1091,25 @@ otel_e_names:
     purpose: Evidence (with acs.skill.digest.algorithm, acs.skill.digest.value, acs.skill.load_trigger,
       acs.skill.load_path, acs.skill.registration_ref, acs.session.id).
 
+otel_f_names:
+  - name: gen_ai.request.model
+    on_span: inference
+    type: string
+    purpose: served_model_mismatch compares it with gen_ai.response.model, both reduced to a model family.
+  - name: gen_ai.response.model
+    on_span: inference
+    type: string (Recommended)
+    purpose: >
+      served_model_mismatch fires when its family differs from the requested model's. OpenLIT 1.45.1
+      writes the model the provider names in its reply (gpt-4o-2024-08-06 for a request to gpt-4o),
+      for OpenAI and Anthropic; the Anthropic SDK's own span writes both models too.
+  - name: gen_ai.provider.name
+    on_span: inference
+    type: string
+    purpose: Evidence in served_model_mismatch (gen_ai.system when it is empty).
+  - name: gen_ai.agent.name
+    on_span: invoke_agent
+    type: string
+    purpose: >
+      The agent in delegation_loop (gen_ai.agent.id when no name is written). OpenLIT 1.45.1 writes
+      it on each agent run's invoke_agent span and on the "invoke_agent <target>" span of a handoff.
