@@ -1,6 +1,8 @@
--- trustabl.skill_digest_unverified -> OpenLIT / ClickHouse
+-- trustabl.skill_digest_unverified -> OpenLIT / ClickHouse   (SHADOW)
 --
 -- Rule source: ../../rules/skill_digest_unverified.yaml
+-- SHADOW: nothing emits acs.skill.load yet (no ACS reference implementation, Trustabl component or
+--   OpenLIT instrumentation writes acs.* names); the query is ready for a host or bridge that does.
 -- Names: ACS-Trace (OWASP Agent Control Standard) acs.skill.* names on the acs.skill.load span:
 --   acs.skill.digest_verified, and for the evidence acs.skill.id, acs.skill.digest.algorithm,
 --   acs.skill.digest.value, acs.skill.load_trigger, acs.skill.load_path, acs.skill.registration_ref,

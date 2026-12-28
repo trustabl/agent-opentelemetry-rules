@@ -3,11 +3,18 @@
 -- Rule source: ../../rules/context_bloat.yaml
 -- Standard OpenTelemetry names: gen_ai.usage.input_tokens, gen_ai.agent.id, gen_ai.operation.name,
 --   and for the evidence gen_ai.request.model. No trustabl.* label.
--- Fires per agent in a run (TraceId and gen_ai.agent.id; '' when no agent id is written) whose
+-- Fires per agent in a run (TraceId and agent id) whose
 -- inference spans (chat, text_completion, generate_content) with input_tokens above 0 number at
 -- least min_calls, whose first such span (by start time) has at least min_first_tokens, whose last
 -- has at least min_last_tokens, and where last / first >= growth_factor.
 -- Spans without a numeric input_tokens are skipped (read with toFloat64OrNull, so "" is NULL).
+-- Agent id: the span's own gen_ai.agent.id or, when it is empty, that of its nearest ancestor (by
+--   ParentSpanId, up to 32 levels) that has one. OpenLIT 1.45.1 writes gen_ai.agent.id on the
+--   agent's invoke_agent span only, not on its chat spans. Spans with no agent in their ancestry
+--   form one group per trace (agent_id '').
+-- One call counted once: a row repeating a (TraceId, SpanId) already read is dropped, and an
+--   inference span whose parent is also an inference span is skipped (one call recorded by two
+--   instrumentations: the Anthropic Python SDK's own chat span inside OpenLIT's; the outer counts).
 -- A run still going can fire; each evaluation re-reads the window: dedupe by trace_id and agent_id.
 -- Spans are matched by gen_ai.operation.name or, when it is empty, by SpanName (the name's first word).
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at
@@ -26,19 +33,42 @@ WITH
   3 AS min_calls,
   10 AS min_first_tokens,
   2000 AS min_last_tokens,
-calls AS (
+spans AS (
   SELECT
     TraceId,
     SpanId,
+    ParentSpanId,
     Timestamp,
-    SpanAttributes['gen_ai.agent.id'] AS agent_id,
-    SpanAttributes['gen_ai.request.model'] AS model,
-    toFloat64OrNull(SpanAttributes['gen_ai.usage.input_tokens']) AS input_tokens
+    SpanAttributes,
+    if(SpanAttributes['gen_ai.operation.name'] != '', SpanAttributes['gen_ai.operation.name'],
+       splitByChar(' ', SpanName)[1]) AS op
   FROM otel.otel_traces
-  WHERE (SpanAttributes['gen_ai.operation.name'] IN ('chat', 'text_completion', 'generate_content')
-         OR (SpanAttributes['gen_ai.operation.name'] = ''
-             AND splitByChar(' ', SpanName)[1] IN ('chat', 'text_completion', 'generate_content')))
-    AND Timestamp >= now() - toIntervalSecond(lookback_s)
+  WHERE Timestamp >= now() - toIntervalSecond(lookback_s)
+  LIMIT 1 BY TraceId, SpanId
+),
+trees AS (
+  SELECT
+    TraceId,
+    CAST((groupArray(SpanId), groupArray((ParentSpanId, SpanAttributes['gen_ai.agent.id']))),
+         'Map(String, Tuple(String, String))') AS up,
+    groupArrayIf(SpanId, op IN ('chat', 'text_completion', 'generate_content')) AS same_type_span_ids
+  FROM spans
+  GROUP BY TraceId
+),
+calls AS (
+  SELECT
+    s.TraceId AS TraceId,
+    s.SpanId AS SpanId,
+    s.Timestamp AS Timestamp,
+    if(s.SpanAttributes['gen_ai.agent.id'] != '', s.SpanAttributes['gen_ai.agent.id'],
+       arrayFold((acc, i) -> if(acc.2 != '', acc, t.up[acc.1]), range(32), (s.ParentSpanId, '')).2)
+      AS agent_id,
+    s.SpanAttributes['gen_ai.request.model'] AS model,
+    toFloat64OrNull(s.SpanAttributes['gen_ai.usage.input_tokens']) AS input_tokens
+  FROM spans AS s
+  INNER JOIN trees AS t ON t.TraceId = s.TraceId
+  WHERE s.op IN ('chat', 'text_completion', 'generate_content')
+    AND NOT has(t.same_type_span_ids, s.ParentSpanId)
 ),
 per_agent AS (
   SELECT

@@ -319,7 +319,8 @@ only standard OpenTelemetry names; no `trustabl.*` key is added.
   spans whose finish reasons include a truncation: the count, first and last time, the reasons seen,
   and the models, `max_tokens` values and agent ids of those spans. A span counts once however many
   of its choices were truncated. `content_filter`, `interrupted` and `error` do not count; they are
-  `cut_short_generation_answered`'s. Run = trace. A run still in progress can fire.
+  `cut_short_generation_answered`'s. Run = trace. A run still in progress can fire. A call recorded
+  twice counts once (see OTEL-E below for how).
 - `empty_model_response` gives one row per inference span with a normal stop and
   `gen_ai.usage.output_tokens` equal to 0 (read with `toFloat64OrNull`, so `"0.0"` is 0 and a missing
   or blank value is not). Streamed responses often carry no usage and are silent.
@@ -332,14 +333,16 @@ only standard OpenTelemetry names; no `trustabl.*` key is added.
 - Test: `python3 translations/openlit/tests/run_otel_batch_d_queries.py`. Fire, silent and edge cases
   per query (provider spellings and case, bare and comma values, span name fallback, an operation
   that overrides a misleading name, non-inference spans, one truncation, one span with two truncated
-  choices, a run split across traces, missing, blank and non-numeric usage, tool-call stops, the
+  choices, a run split across traces, a call recorded twice (nested and as a repeated row), an agent
+  id taken from an ancestor, missing, blank and non-numeric usage, tool-call stops, the
   lookback), parameter variants (`min_truncations` 1 and 3, OpenAI spelling only, a longer
   lookback), each run with the current and the old analyzer.
 
 ## OTEL-E queries (context bloat, cascading and early tool failure, credential reads, skill digest)
 
-Five queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). All are active;
-none uses a new `trustabl.*` key.
+Five queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). Four are active;
+`skill_digest_unverified` is shadow (nothing emits `acs.skill.load` yet). None uses a new
+`trustabl.*` key.
 
 | Rule | Query | Shadow |
 |---|---|---|
@@ -347,13 +350,20 @@ none uses a new `trustabl.*` key.
 | `cascading_tool_failure` | [`cascading_tool_failure.sql`](cascading_tool_failure.sql) | no |
 | `early_tool_failure` | [`early_tool_failure.sql`](early_tool_failure.sql) | no |
 | `repeated_credential_reads` | [`repeated_credential_reads.sql`](repeated_credential_reads.sql) | no |
-| `skill_digest_unverified` | [`skill_digest_unverified.sql`](skill_digest_unverified.sql) | no |
+| `skill_digest_unverified` | [`skill_digest_unverified.sql`](skill_digest_unverified.sql) | yes |
 
-- `context_bloat` gives one row per trace and `gen_ai.agent.id` ('' when absent): call count, first
+- Agent: `context_bloat` and `cascading_tool_failure` group by trace and agent id. A span's agent id is
+  its own `gen_ai.agent.id` or, when empty, that of its nearest ancestor with one: each trace's spans
+  go into a `Map(SpanId, (ParentSpanId, agent id))` and `arrayFold` walks up to 32 parents. OpenLIT
+  writes the id on the agent's `invoke_agent` span only. The other three report the ids so found.
+- One call counted once, in the five counting queries (not `skill_digest_unverified`, one row per
+  span): `LIMIT 1 BY TraceId, SpanId` drops a row stored twice, and a span whose parent is a span of
+  the same type (`execute_tool` in `execute_tool`; inference in inference) is skipped.
+- `context_bloat` gives one row per trace and agent id ('' when none is found): call count, first
   and last input tokens, growth, the token sequence and models. First and last are by start time
   (then span id, via `argMin` / `argMax` on a tuple); spans without a numeric `input_tokens` are
   dropped first.
-- `cascading_tool_failure` sorts each trace's `execute_tool` spans, takes everything after the last
+- `cascading_tool_failure` sorts each agent's `execute_tool` spans, takes everything after the last
   call without `error.type` (`arrayLastIndex`, `arraySlice`) and fires on 3+ calls across 2+ tools.
   The row lists the streak's length, tools, error types and first failure time.
 - `early_tool_failure` reads only traces whose root span (`ParentSpanId = ''`) started inside the
@@ -365,14 +375,16 @@ none uses a new `trustabl.*` key.
   `false` after `lower()` / `trim()`; OpenLIT's receiver writes OTel booleans as `true` / `false`.
 - Tool spans match `gen_ai.operation.name = 'execute_tool'`, or the span name's first word when the
   operation is empty. OpenLIT's OpenAI Agents instrumentation names them `execute_tool <tool>`.
-- ClickHouse 24.4: `argMin`/`argMax` on tuples, `arraySort` with a lambda, `arrayLastIndex`,
+- ClickHouse 24.4: `arrayFold` (23.10+), `LIMIT 1 BY`, `argMin`/`argMax` on tuples, `arraySort` with a lambda, `arrayLastIndex`,
   `arrayFirstIndex`, `arraySlice`, `arrayDistinct`, `arrayExists`, `groupArray`,
   `groupUniqArray(If)`, `isValidJSON`, `JSONExtract`; all older than 24.4, and the e2e run used
   24.4.1 itself.
 - Test: `python3 translations/openlit/tests/run_otel_batch_e_queries.py` (fire, silent and edge
-  cases per query: guards and thresholds, missing tokens, per-agent grouping, recovery and broken
-  streaks, ties on start time, unfinished and older runs, bare, comma and look-alike data classes,
-  boolean spellings, a skill register span; parameter variants; both analyzers).
+  cases per query: guards and thresholds, missing tokens, per-agent grouping, agent ids inherited
+  from an ancestor up to four levels up, sub-agents that fail once each, a sub-agent streak followed
+  by its orchestrator's success, calls recorded twice (nested and as a repeated row), recovery and
+  broken streaks, ties on start time, unfinished and older runs, bare, comma and look-alike data
+  classes, boolean spellings, a skill register span; parameter variants; both analyzers).
 - End to end: [`tests/e2e/`](tests/e2e/README.md).
 
 ## OTL-124 queries (agent output display)

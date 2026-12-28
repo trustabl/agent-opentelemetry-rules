@@ -5,8 +5,14 @@
 --   ACS Guardian's answer), gen_ai.tool.name, gen_ai.operation.name, and for the evidence
 --   trustabl.constraint.decision and gen_ai.agent.id.
 -- Fires per run (trace) with at least min_reads execute_tool spans whose data class list includes
--- one of data_classes. Every classified call counts, a repeated read included; denied calls count.
+-- one of data_classes. Every classified call counts, a retried read included; denied calls count.
 -- A run still going can fire; each evaluation re-reads the window: dedupe by trace_id.
+-- One call counted once: a row repeating a (TraceId, SpanId) already read is dropped, and an
+--   execute_tool span whose parent is also an execute_tool span is skipped (one call recorded by two
+--   instrumentations; the outer span counts).
+-- Evidence agent_ids: each span's own gen_ai.agent.id or, when it is empty, that of its nearest
+--   ancestor (by ParentSpanId, up to 32 levels) that has one; OpenLIT 1.45.1 writes it on the
+--   agent's invoke_agent span only.
 -- Tool spans are matched by gen_ai.operation.name or, when it is empty, by SpanName (first word).
 -- Types: SpanAttributes is Map(String, String); the exporter writes the data class, a string array,
 --   as a JSON string ('["credentials","pii"]'), as denied_then_answered reads it. A bare value or
@@ -23,20 +29,43 @@ WITH
   600 AS lookback_s,
   ['credentials'] AS data_classes,
   3 AS min_reads,
-tools AS (
+spans AS (
   SELECT
     TraceId,
+    SpanId,
+    ParentSpanId,
     Timestamp,
-    SpanAttributes['gen_ai.tool.name'] AS tool_name,
-    SpanAttributes['trustabl.constraint.decision'] AS decision,
-    SpanAttributes['gen_ai.agent.id'] AS agent_id,
-    SpanAttributes['trustabl.constraint.data_class'] AS raw_classes
+    SpanAttributes,
+    if(SpanAttributes['gen_ai.operation.name'] != '', SpanAttributes['gen_ai.operation.name'],
+       splitByChar(' ', SpanName)[1]) AS op
   FROM otel.otel_traces
-  WHERE (SpanAttributes['gen_ai.operation.name'] = 'execute_tool'
-         OR (SpanAttributes['gen_ai.operation.name'] = ''
-             AND splitByChar(' ', SpanName)[1] = 'execute_tool'))
-    AND SpanAttributes['trustabl.constraint.data_class'] != ''
-    AND Timestamp >= now() - toIntervalSecond(lookback_s)
+  WHERE Timestamp >= now() - toIntervalSecond(lookback_s)
+  LIMIT 1 BY TraceId, SpanId
+),
+trees AS (
+  SELECT
+    TraceId,
+    CAST((groupArray(SpanId), groupArray((ParentSpanId, SpanAttributes['gen_ai.agent.id']))),
+         'Map(String, Tuple(String, String))') AS up,
+    groupArrayIf(SpanId, op IN ('execute_tool')) AS same_type_span_ids
+  FROM spans
+  GROUP BY TraceId
+),
+tools AS (
+  SELECT
+    s.TraceId AS TraceId,
+    s.Timestamp AS Timestamp,
+    s.SpanAttributes['gen_ai.tool.name'] AS tool_name,
+    s.SpanAttributes['trustabl.constraint.decision'] AS decision,
+    if(s.SpanAttributes['gen_ai.agent.id'] != '', s.SpanAttributes['gen_ai.agent.id'],
+       arrayFold((acc, i) -> if(acc.2 != '', acc, t.up[acc.1]), range(32), (s.ParentSpanId, '')).2)
+      AS agent_id,
+    s.SpanAttributes['trustabl.constraint.data_class'] AS raw_classes
+  FROM spans AS s
+  INNER JOIN trees AS t ON t.TraceId = s.TraceId
+  WHERE s.op IN ('execute_tool')
+    AND NOT has(t.same_type_span_ids, s.ParentSpanId)
+    AND s.SpanAttributes['trustabl.constraint.data_class'] != ''
 ),
 parsed AS (
   SELECT

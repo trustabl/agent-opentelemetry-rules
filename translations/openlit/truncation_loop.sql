@@ -9,6 +9,12 @@
 -- generations were truncated. A span with no finish reasons does not count.
 -- A run is a trace. The query reads only spans inside lookback_s, so a run still in progress can
 -- fire, and each evaluation re-reads the same window: dedupe by trace_id.
+-- One call counted once: a row repeating a (TraceId, SpanId) already read is dropped, and an
+--   inference span whose parent is also an inference span is skipped (one call recorded by two
+--   instrumentations: the Anthropic Python SDK's own chat span inside OpenLIT's; the outer counts).
+-- Evidence agent_ids: each span's own gen_ai.agent.id or, when it is empty, that of its nearest
+--   ancestor (by ParentSpanId, up to 32 levels) that has one; OpenLIT 1.45.1 writes it on the
+--   agent's invoke_agent span only.
 -- Spans are matched by gen_ai.operation.name or by SpanName (the name's first word).
 -- Types: SpanAttributes is Map(String, String), so the string[] attribute arrives as JSON text
 --   (["stop","length"]); a bare value (length) or a comma list is read as well.
@@ -24,21 +30,44 @@ WITH
   600 AS lookback_s,
   ['length', 'max_tokens', 'model_length', 'max_output_tokens'] AS truncation_reasons,
   2 AS min_truncations,
-inference AS (
+spans AS (
   SELECT
     TraceId,
     SpanId,
+    ParentSpanId,
     Timestamp,
-    SpanAttributes['gen_ai.response.finish_reasons'] AS raw_reasons,
-    SpanAttributes['gen_ai.request.max_tokens'] AS max_tokens,
-    SpanAttributes['gen_ai.request.model'] AS model,
-    SpanAttributes['gen_ai.agent.id'] AS agent_id
+    SpanAttributes,
+    if(SpanAttributes['gen_ai.operation.name'] != '', SpanAttributes['gen_ai.operation.name'],
+       splitByChar(' ', SpanName)[1]) AS op
   FROM otel.otel_traces
-  WHERE (SpanAttributes['gen_ai.operation.name'] IN ('chat', 'text_completion', 'generate_content')
-         OR (SpanAttributes['gen_ai.operation.name'] = ''
-             AND splitByChar(' ', SpanName)[1] IN ('chat', 'text_completion', 'generate_content')))
-    AND SpanAttributes['gen_ai.response.finish_reasons'] != ''
-    AND Timestamp >= now() - toIntervalSecond(lookback_s)
+  WHERE Timestamp >= now() - toIntervalSecond(lookback_s)
+  LIMIT 1 BY TraceId, SpanId
+),
+trees AS (
+  SELECT
+    TraceId,
+    CAST((groupArray(SpanId), groupArray((ParentSpanId, SpanAttributes['gen_ai.agent.id']))),
+         'Map(String, Tuple(String, String))') AS up,
+    groupArrayIf(SpanId, op IN ('chat', 'text_completion', 'generate_content')) AS same_type_span_ids
+  FROM spans
+  GROUP BY TraceId
+),
+inference AS (
+  SELECT
+    s.TraceId AS TraceId,
+    s.SpanId AS SpanId,
+    s.Timestamp AS Timestamp,
+    s.SpanAttributes['gen_ai.response.finish_reasons'] AS raw_reasons,
+    s.SpanAttributes['gen_ai.request.max_tokens'] AS max_tokens,
+    s.SpanAttributes['gen_ai.request.model'] AS model,
+    if(s.SpanAttributes['gen_ai.agent.id'] != '', s.SpanAttributes['gen_ai.agent.id'],
+       arrayFold((acc, i) -> if(acc.2 != '', acc, t.up[acc.1]), range(32), (s.ParentSpanId, '')).2)
+      AS agent_id
+  FROM spans AS s
+  INNER JOIN trees AS t ON t.TraceId = s.TraceId
+  WHERE s.op IN ('chat', 'text_completion', 'generate_content')
+    AND NOT has(t.same_type_span_ids, s.ParentSpanId)
+    AND s.SpanAttributes['gen_ai.response.finish_reasons'] != ''
 ),
 parsed AS (
   SELECT
