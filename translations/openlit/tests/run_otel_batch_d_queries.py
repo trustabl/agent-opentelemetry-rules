@@ -41,7 +41,7 @@ def span(trace, sid, name, parent="", attrs=None, ago=60.0):
 OLD = 7200  # seconds: outside the queries' lookback (600)
 
 
-def call(t, sid, reasons=None, ago=30, op="chat", name=None, raw=None, out=None, extra=None):
+def call(t, sid, reasons=None, ago=30, op="chat", name=None, raw=None, out=None, extra=None, parent=""):
     """One inference span. reasons: list written as JSON; raw: written as given; out: output_tokens."""
     a = {}
     if op:
@@ -53,7 +53,7 @@ def call(t, sid, reasons=None, ago=30, op="chat", name=None, raw=None, out=None,
     if out is not None:
         a["gen_ai.usage.output_tokens"] = str(out)
     a.update(extra or {})
-    span(t, sid, name or f"{op or 'chat'} model", attrs=a, ago=ago)
+    span(t, sid, name or f"{op or 'chat'} model", parent=parent, attrs=a, ago=ago)
 
 
 # ======================================================================= truncation_loop
@@ -93,6 +93,14 @@ for i in (1, 2):
     call("tr_op_wins", f"c{i}", ["length"], 40 - i, op="execute_tool", name="chat wrapper")  # silent: the operation, not the name, decides
 call("tr_split_a", "c1", ["length"], 30); call("tr_split_b", "c1", ["length"], 30)  # silent: two traces
 call("tr_one_old", "c1", ["length"], OLD); call("tr_one_old", "c2", ["length"], 30)  # silent: one is too old
+# One call counted once (review of PR #25).
+call("tr_nested_dup", "c1", ["length"], 40)                                     # silent: one call, written by two
+call("tr_nested_dup", "c1sdk", ["length"], 39.9, parent="c1")                   #   instrumentations (inner skipped)
+call("tr_dup_rows", "c1", ["length"], 40); call("tr_dup_rows", "c1", ["length"], 40)  # silent: one span stored twice
+span("tr_agent_inherit", "ag", "invoke_agent support", attrs={"gen_ai.operation.name": "invoke_agent",
+     "gen_ai.agent.id": "support"}, ago=60)                                     # fires: agent id from the ancestor
+span("tr_agent_inherit", "turn", "invoke_agent", parent="ag", attrs={"gen_ai.operation.name": "invoke_agent"}, ago=55)
+call("tr_agent_inherit", "c1", ["length"], 40, parent="turn"); call("tr_agent_inherit", "c2", ["length"], 30, parent="turn")
 
 # ======================================================================= empty_model_response
 call("em_stop", "c1", ["stop"], out=0, extra={"gen_ai.request.model": "gpt-5", "gen_ai.usage.input_tokens": "900"})
@@ -135,7 +143,8 @@ def key_span(r):
 
 
 TR_FIRE = {"tr_two_length", "tr_anthropic", "tr_gemini_upper", "tr_bare", "tr_comma", "tr_by_name",
-           "tr_spaces", "tr_mixed", "tr_three", "tr_ops", "tr_between_ok", "tr_other_spellings"}
+           "tr_spaces", "tr_mixed", "tr_three", "tr_ops", "tr_between_ok", "tr_other_spellings",
+           "tr_agent_inherit"}
 EM_FIRE = {"em_stop/c1", "em_end_turn/c1", "em_stop_sequence/c1", "em_gemini_upper/c1", "em_cohere/c1",
            "em_float_zero/c1", "em_bare/c1", "em_by_name/c1", "em_completion/c1", "em_choices/c1",
            "em_two/c1", "em_two/c2", "em_mixed_run/c2"}
@@ -144,6 +153,7 @@ CASES = {
         "tr_two_length": {"truncations": 2, "models": ["gpt-5"], "max_tokens_requested": ["512"],
                           "agent_ids": ["agent-1"], "truncation_reasons_seen": ["length"]},
         "tr_three": {"truncations": 3},
+        "tr_agent_inherit": {"truncations": 2, "agent_ids": ["support"]},
         "tr_between_ok": {"truncations": 2},
         "tr_gemini_upper": {"truncation_reasons_seen": ["max_tokens"]},
         "tr_mixed": {"truncation_reasons_seen": ["length", "max_tokens"], "models": ["claude-x", "gpt-5"]},
@@ -161,7 +171,8 @@ CASES = {
 # label, query, text to replace in the query, replacement, expected set of keys after the change
 VARIANTS = [
     ("min_truncations 1", "truncation_loop", "2 AS min_truncations", "1 AS min_truncations",
-     TR_FIRE | {"tr_one", "tr_one_span_two_choices", "tr_split_a", "tr_split_b", "tr_one_old"}),
+     TR_FIRE | {"tr_one", "tr_one_span_two_choices", "tr_split_a", "tr_split_b", "tr_one_old",
+                "tr_nested_dup", "tr_dup_rows"}),
     ("min_truncations 3", "truncation_loop", "2 AS min_truncations", "3 AS min_truncations",
      {"tr_three"}),
     ("OpenAI spelling only", "truncation_loop",

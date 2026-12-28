@@ -72,7 +72,7 @@ def root(t, ago=100):
     span(t, "root", "invoke_agent support", attrs={"gen_ai.operation.name": "invoke_agent"}, ago=ago)
 
 
-def chat(t, sid, tokens, ago, agent=None, op="chat", name=None):
+def chat(t, sid, tokens, ago, agent=None, op="chat", name=None, parent="root"):
     a = {"gen_ai.request.model": "gpt-5"}
     if op:
         a["gen_ai.operation.name"] = op
@@ -80,7 +80,16 @@ def chat(t, sid, tokens, ago, agent=None, op="chat", name=None):
         a["gen_ai.usage.input_tokens"] = str(tokens)
     if agent:
         a["gen_ai.agent.id"] = agent
-    span(t, sid, name or f"{op or 'chat'} gpt-5", parent="root", attrs=a, ago=ago)
+    span(t, sid, name or f"{op or 'chat'} gpt-5", parent=parent, attrs=a, ago=ago)
+
+
+def agent(t, sid, agent_id, parent="", ago=90):
+    """An invoke_agent span as OpenLIT 1.45.1 writes it: the agent's span carries gen_ai.agent.id and
+    each turn is an unnamed invoke_agent child, under which the tool and chat spans sit."""
+    span(t, sid, f"invoke_agent {agent_id}", parent=parent,
+         attrs={"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.id": agent_id}, ago=ago)
+    span(t, sid + "_turn", "invoke_agent", parent=sid, attrs={"gen_ai.operation.name": "invoke_agent"}, ago=ago - 1)
+    return sid + "_turn"
 
 
 # ======================================================================= context_bloat
@@ -117,6 +126,17 @@ for i, n in enumerate([1000, 2000, 3500]):
 chat("cb_split_agents", "a0", 1000, 50, agent="x")                       # silent: per agent only 1-2 calls
 chat("cb_split_agents", "a1", 2000, 49, agent="y")
 chat("cb_split_agents", "a2", 3500, 48, agent="x")
+# Review of PR #25: agent id from the ancestor; one call counted once.
+pl, wk = agent("cb_inherit", "pl", "planner"), agent("cb_inherit", "wk", "worker", parent="pl_turn")
+for i, n in enumerate([1000, 2000, 3500]):
+    chat("cb_inherit", f"p{i}", n, 50 - i, parent=pl)                    # fires for planner, id inherited
+for i, n in enumerate([3000, 300, 400]):
+    chat("cb_inherit", f"w{i}", n, 49.5 - i, parent=wk)                  # worker: shrinks; must not mix
+for i, n in enumerate([1000, 3500]):
+    chat("cb_nested_dup", f"c{i}", n, 50 - i)                            # silent: 2 calls, each also written
+    chat("cb_nested_dup", f"c{i}sdk", n, 49.9 - i, parent=f"c{i}")       #   by the SDK inside OpenLIT's span
+chat("cb_dup_rows", "c0", 1000, 50); chat("cb_dup_rows", "c0", 1000, 50)  # silent: 2 calls, one stored twice
+chat("cb_dup_rows", "c1", 3500, 49)
 
 # ======================================================================= cascading_tool_failure
 for i, (n, e) in enumerate([("search", None), ("db", "Timeout"), ("crm", "ConnectionError"), ("db", "Timeout")]):
@@ -141,6 +161,26 @@ for i, (n, e) in enumerate([("db", "X"), ("crm", "X"), ("kb", "X")]):
     tool("ct_old", f"t{i}", n, OLD + 10 - i, e)                          # silent: outside lookback
 tool("ct_tie", "a", "db", 30, "X"); tool("ct_tie", "b", "crm", 30, "X")  # fires: same start, ordered by span id
 tool("ct_tie", "c", "kb", 30, "X")
+# Review of PR #25: per agent; one call counted once.
+orch = agent("ct_subagents", "orch", "orchestrator")                     # silent: 3 sub-agents, 1 failure each
+for i, n in enumerate(["db", "crm", "kb"]):
+    sub = agent("ct_subagents", f"sub{i}", f"worker{i}", parent=orch, ago=80 - i * 10)
+    tool("ct_subagents", f"t{i}", n, 75 - i * 10, "X", parent=sub)
+orch = agent("ct_sub_streak", "orch", "orchestrator")                    # fires for worker only: its streak
+sub = agent("ct_sub_streak", "sub", "worker", parent=orch, ago=80)       #   ends in 3 failures; the
+for i, n in enumerate(["db", "crm", "db"]):                              #   orchestrator's later success
+    tool("ct_sub_streak", f"w{i}", n, 70 - i, "X", parent=sub)           #   is not the worker's
+tool("ct_sub_streak", "o1", "notify", 40, parent=orch)
+deep = agent("ct_deep", "ag", "support")                                 # fires: id found 4 levels up
+span("ct_deep", "wf", "invoke_workflow", parent=deep, attrs={"gen_ai.operation.name": "invoke_workflow"}, ago=85)
+span("ct_deep", "step", "chain step", parent="wf", ago=84)
+for i, n in enumerate(["db", "crm", "kb"]):
+    tool("ct_deep", f"t{i}", n, 50 - i, "X", parent="step")
+for i, n in enumerate(["db", "crm"]):
+    tool("ct_nested_dup", f"t{i}", n, 50 - i, "X")                       # silent: 2 failures, each also
+    tool("ct_nested_dup", f"t{i}in", n, 49.9 - i, "X", parent=f"t{i}")   #   written inside by a 2nd instrumentation
+tool("ct_dup_rows", "t0", "db", 50, "X"); tool("ct_dup_rows", "t0", "db", 50, "X")  # silent: 2 failures,
+tool("ct_dup_rows", "t1", "crm", 49, "X")                                #   one stored twice
 
 # ======================================================================= early_tool_failure
 root("ef_first"); tool("ef_first", "t1", "auth", 50, "Unauthorized"); tool("ef_first", "t2", "db", 40)  # fires
@@ -156,6 +196,13 @@ root("ef_old", ago=OLD + 50); tool("ef_old", "t1", "auth", OLD + 40, "X")       
 root("ef_old_root", ago=OLD + 50); tool("ef_old_root", "t1", "a", 50); tool("ef_old_root", "t2", "b", 40, "X")  # silent: run started before lookback
 root("ef_op_wins"); tool("ef_op_wins", "t1", "auth", 50, "X", op="chat", sname="execute_tool wrapper")  # silent
 root("ef_tie"); tool("ef_tie", "b", "x", 50, "X"); tool("ef_tie", "a", "y", 50); tool("ef_tie", "c", "z", 50)  # fires: a, b first
+root("ef_nested_dup"); tool("ef_nested_dup", "t1", "auth", 50)                                        # fires: t2 is the
+tool("ef_nested_dup", "t1in", "auth", 49.9, parent="t1"); tool("ef_nested_dup", "t2", "db", 40, "X")  #   2nd call
+root("ef_dup_rows"); tool("ef_dup_rows", "t1", "auth", 50); tool("ef_dup_rows", "t1", "auth", 50)     # fires: t2 is the
+tool("ef_dup_rows", "t2", "db", 40, "X")                                                              #   2nd call
+span("ef_agent", "root", "invoke_workflow", attrs={"gen_ai.operation.name": "invoke_workflow"}, ago=100)  # fires;
+sub = agent("ef_agent", "ag", "support", parent="root")                                               #   agent id inherited
+tool("ef_agent", "t1", "auth", 50, "X", parent=sub)
 
 # ======================================================================= repeated_credential_reads
 C = {"trustabl.constraint.data_class": '["credentials"]'}
@@ -184,6 +231,14 @@ for i in range(3):
     tool("cr_old", f"t{i}", "read", OLD + 10 - i, extra=C)                              # silent
 tool("cr_split_a", "t1", "read", 50, extra=C); tool("cr_split_a", "t2", "read", 49, extra=C)  # silent: two traces
 tool("cr_split_b", "t1", "read", 50, extra=C)
+for i in range(2):
+    tool("cr_nested_dup", f"t{i}", "read", 50 - i, extra=C)                            # silent: 2 reads, each
+    tool("cr_nested_dup", f"t{i}in", "read", 49.9 - i, parent=f"t{i}", extra=C)        #   written twice, nested
+tool("cr_dup_rows", "t0", "read", 50, extra=C); tool("cr_dup_rows", "t0", "read", 50, extra=C)  # silent: 2
+tool("cr_dup_rows", "t1", "read", 49, extra=C)
+sub = agent("cr_agent", "ag", "support")                                                # fires; agent id inherited
+for i in range(3):
+    tool("cr_agent", f"t{i}", "read", 50 - i, parent=sub, extra=C)
 
 
 # ======================================================================= skill_digest_unverified
@@ -217,10 +272,13 @@ def key_span(r):
     return f"{r['trace_id']}/{r['span_id']}"
 
 
-CB_FIRE = {"cb_fire/", "cb_four/", "cb_exact/", "cb_skip_missing/", "cb_by_name/", "cb_agents/planner"}
-CT_FIRE = {"ct_fire", "ct_all_fail", "ct_five", "ct_by_name", "ct_tie"}
-EF_FIRE = {"ef_first", "ef_second", "ef_recovered", "ef_by_name", "ef_tie"}
-CR_FIRE = {"cr_fire", "cr_mixed", "cr_bare", "cr_comma", "cr_by_name"}
+CB_FIRE = {"cb_fire/", "cb_four/", "cb_exact/", "cb_skip_missing/", "cb_by_name/", "cb_agents/planner",
+           "cb_inherit/planner"}
+CT_FIRE = {"ct_fire/", "ct_all_fail/", "ct_five/", "ct_by_name/", "ct_tie/", "ct_sub_streak/worker",
+           "ct_deep/support"}
+EF_FIRE = {"ef_first", "ef_second", "ef_recovered", "ef_by_name", "ef_tie", "ef_nested_dup", "ef_dup_rows",
+           "ef_agent"}
+CR_FIRE = {"cr_fire", "cr_mixed", "cr_bare", "cr_comma", "cr_by_name", "cr_agent"}
 SD_FIRE = {"sd_false/s1", "sd_upper/s1", "sd_spaces/s1"}
 CASES = {
     "context_bloat": (key_trace_agent, "cb_", CB_FIRE, {
@@ -229,22 +287,28 @@ CASES = {
         "cb_skip_missing/": {"calls_with_tokens": 3, "token_sequence": [1000, 1800, 3200]},
         "cb_exact/": {"growth": 3.0},
         "cb_agents/planner": {"first_tokens": 1000, "last_tokens": 4000},
+        "cb_inherit/planner": {"calls_with_tokens": 3, "token_sequence": [1000, 2000, 3500]},
     }),
-    "cascading_tool_failure": (key_trace, "ct_", CT_FIRE, {
-        "ct_fire": {"consecutive_failures": 3, "tool_calls": 4, "tools": ["crm", "db"],
-                    "error_types": ["ConnectionError", "Timeout"], "severity": "high"},
-        "ct_all_fail": {"consecutive_failures": 3, "tools": ["crm", "db", "mail"]},
-        "ct_five": {"consecutive_failures": 5},
+    "cascading_tool_failure": (key_trace_agent, "ct_", CT_FIRE, {
+        "ct_fire/": {"consecutive_failures": 3, "tool_calls": 4, "tools": ["crm", "db"],
+                     "error_types": ["ConnectionError", "Timeout"], "severity": "high"},
+        "ct_all_fail/": {"consecutive_failures": 3, "tools": ["crm", "db", "mail"]},
+        "ct_five/": {"consecutive_failures": 5},
+        "ct_sub_streak/worker": {"consecutive_failures": 3, "tool_calls": 3},
     }),
     "early_tool_failure": (key_trace, "ef_", EF_FIRE, {
         "ef_first": {"first_failed_position": 1, "first_tools": ["auth", "db"], "error_types": ["Unauthorized"]},
         "ef_second": {"first_failed_position": 2, "error_types": ["KeyError"]},
         "ef_recovered": {"tool_calls": 3},
         "ef_tie": {"first_tools": ["y", "x"], "first_failed_position": 2},
+        "ef_nested_dup": {"first_failed_position": 2, "tool_calls": 2},
+        "ef_dup_rows": {"first_failed_position": 2, "tool_calls": 2},
+        "ef_agent": {"agent_ids": ["support"]},
     }),
     "repeated_credential_reads": (key_trace, "cr_", CR_FIRE, {
         "cr_fire": {"credential_reads": 3, "tools": ["read_aws", "read_env", "read_ssh"]},
         "cr_mixed": {"credential_reads": 4, "decisions": ["deny"]},
+        "cr_agent": {"credential_reads": 3, "agent_ids": ["support"]},
     }),
     "skill_digest_unverified": (key_span, "sd_", SD_FIRE, {
         "sd_false/s1": {"skill_id": "pdf-tools", "digest_value": "ab12", "session_id": "s-1",
@@ -257,14 +321,15 @@ VARIANTS = [
     ("min_last_tokens 1000", "context_bloat", "2000 AS min_last_tokens", "1000 AS min_last_tokens",
      CB_FIRE | {"cb_small/"}),
     ("min_calls 2", "context_bloat", "3 AS min_calls", "2 AS min_calls",
-     CB_FIRE | {"cb_two_calls/", "cb_split_agents/x"}),
+     CB_FIRE | {"cb_two_calls/", "cb_split_agents/x", "cb_nested_dup/", "cb_dup_rows/"}),
     ("min_distinct_tools 1", "cascading_tool_failure", "2 AS min_distinct_tools", "1 AS min_distinct_tools",
-     CT_FIRE | {"ct_one_tool"}),
+     CT_FIRE | {"ct_one_tool/"}),
     ("min_failures 2", "cascading_tool_failure", "3 AS min_failures", "2 AS min_failures",
-     CT_FIRE | {"ct_broken_streak", "ct_two"}),
+     CT_FIRE | {"ct_broken_streak/", "ct_two/", "ct_nested_dup/", "ct_dup_rows/"}),
     ("max_tool_calls 3", "early_tool_failure", "2 AS max_tool_calls", "3 AS max_tool_calls",
      EF_FIRE | {"ef_third"}),
-    ("min_reads 2", "repeated_credential_reads", "3 AS min_reads", "2 AS min_reads", CR_FIRE | {"cr_two", "cr_split_a"}),
+    ("min_reads 2", "repeated_credential_reads", "3 AS min_reads", "2 AS min_reads",
+     CR_FIRE | {"cr_two", "cr_split_a", "cr_nested_dup", "cr_dup_rows"}),
     ("data_classes with pii", "repeated_credential_reads", "['credentials'] AS data_classes",
      "['credentials', 'pii'] AS data_classes", CR_FIRE | {"cr_pii"}),
     ("lookback 7300 s", "skill_digest_unverified", "600 AS lookback_s", "7300 AS lookback_s", SD_FIRE | {"sd_old/s1"}),
