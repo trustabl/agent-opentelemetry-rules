@@ -1,0 +1,75 @@
+# trustabl.delegation_loop
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source (idea only, no code or rule text copied): Dunetrace DELEGATION_LOOP
+# (github.com/dunetrace/dunetrace, Apache-2.0), packages/sdk-py/dunetrace/detectors.py at commit
+# a8c88286f895dce202ec77828f715b81327b6a58 (24 Dec 2026). "Two or more agents delegate to each
+# other in a cycle — agent A hands off to B, B hands back to A, A hands to B again — and the loop
+# keeps going around instead of converging": no single run misbehaves, the system of runs spins.
+# Dunetrace walks the chain of nested runs, finds a cycle among the agents in it, and fires when at
+# least 5 runs of the chain take part (critical at 7); 4 runs, "supervisor delegates, worker
+# returns, supervisor delegates again, then finishes", must not fire.
+#
+# Here a delegation is an invoke_agent span with an agent name nested under another invoke_agent
+# span with a different agent name, the nearest one above it: the outer agent delegated to the
+# inner. That covers both ways the OpenAI Agents SDK delegates, as OpenLIT 1.45.1 records them
+# (tests/e2e, ag_handoff_loop and ag_nested_loop): a handoff is an "invoke_agent <target>" span
+# inside the source agent's turn, and an agent run as a tool is the target's invoke_agent span
+# under the tool's execute_tool span. A delegation is BACK when its target delegated earlier in the
+# same run: control returns to an agent that had passed it on.
+#
+# Fires per run (trace) with at least min_back_delegations back delegations. The default 3 matches
+# Dunetrace's boundary for a two-agent ping-pong: five agent runs (triage, billing, triage, billing,
+# triage) make 4 delegations, 3 of them back, and fire; four runs make 2 back and stay silent. An
+# orchestrator that calls the same worker many times delegates forward only and is silent.
+#
+# Names. gen_ai.agent.name, gen_ai.agent.id and gen_ai.operation.name are standard OpenTelemetry
+# names, read as they are. The agent is its name, or its id when no name is written. The name is
+# used first because OpenLIT 1.45.1 writes a new gen_ai.agent.id for every agent run (a Python
+# object id), so the same agent handed control twice has two ids and one name. No trustabl.* key is
+# added and the labels spec is not touched.
+#
+# Not a duplicate. handoff_unbound and agent_handoff_latent_unguarded check policy on a handoff,
+# not whether handoffs go round in a loop; tool_thrashing reads tool calls within one agent run.
+#
+# Limits.
+#   - Agents are told apart by name. Two different agents with the same name are one agent here,
+#     and an instrumentation that writes neither name nor id on invoke_agent is not seen.
+#   - Only nesting is read. A framework that runs each agent as a sibling span with nothing to say
+#     which agent passed control (no handoff span inside the source) shows no delegation; nor does a
+#     run split across traces. Dunetrace has the same reach (its chain needs parent_run_id).
+#   - A cycle through three or more agents (A, B, C, A, B, C) counts each return to an agent that
+#     had delegated before, so it fires at the same count of back delegations.
+#   - Dunetrace's critical level at 7 runs is not taken; back_delegations in the row shows how far
+#     the loop went.
+#   - One delegation counts once: a row that repeats a span already read is dropped.
+#   - A run still going can fire. Each evaluation re-reads the window: dedupe by trace id.
+
+id: trustabl.delegation_loop
+title: Agents kept handing control back and forth
+severity: high
+fix_class: agent.cap_delegation_depth
+
+params:
+  min_back_delegations:
+    default: 3
+    description: >
+      Delegations in one run whose target had delegated earlier in the run (3 = a two-agent
+      ping-pong over five agent runs).
+
+when:
+  span: invoke_agent
+  window: per_trace_id
+  condition:
+    back_delegations:
+      agent_field: gen_ai.agent.name
+      agent_fallback_field: gen_ai.agent.id
+      order_by: start_time
+    gte: min_back_delegations
+
+evidence:
+  - gen_ai.agent.name
+  - gen_ai.agent.id
+
+shadow: false
