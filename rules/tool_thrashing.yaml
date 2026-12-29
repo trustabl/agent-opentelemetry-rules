@@ -25,6 +25,12 @@
 # tool names alone two repetitions catches ordinary search-then-read exploration, so three are
 # required.
 #
+# Shadow (review of PR #27): recorded, not alerted, until its false-positive rate is known. Tool
+# names alone also match ordinary work: a coding agent that reads and edits three different files
+# cycles read, edit three times and fires. A path to promote it: compare the tool name together
+# with trustabl.tool.input_fp where it is written (as tool_loop does), so the cycle must repeat the
+# same calls, as agent-guard requires.
+#
 # Names. gen_ai.tool.name, gen_ai.operation.name and gen_ai.agent.id are standard OpenTelemetry
 # names, read as they are. No trustabl.* key is added and the labels spec is not touched.
 #
@@ -34,8 +40,9 @@
 # and needs a cycle of at least two tools (one tool repeated is tool_loop's).
 #
 # Limits.
-#   - Tool names only. An agent that alternates search and read on different inputs, making
-#     progress, fires after three rounds; raise min_repetitions for agents built that way.
+#   - Tool names only. An agent that alternates search and read, or read and edit, on different
+#     inputs, making progress, fires after three rounds (the reason it is shadow).
+#     Raise min_repetitions for agents built that way.
 #     LoopBuster tells a "good cycle" from a bad one by whether the output changes, which needs
 #     tool results.
 #   - The cycle must repeat back to back. A model call in between does not break it (only tool
@@ -81,4 +88,4 @@ evidence:
   - gen_ai.tool.name
   - gen_ai.agent.id
 
-shadow: false
+shadow: true   # tool names alone match ordinary read/edit work; see header

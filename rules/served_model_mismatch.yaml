@@ -24,9 +24,18 @@
 # lower-cased; everything up to the last "/" dropped (openrouter/openai/gpt-4o, models/gemini-2.5);
 # a Bedrock region prefix dropped (us., eu., apac., us-gov., global.); one trailing version marker
 # dropped (-latest; a date such as -2024-08-06, -20250929 or @20240620, with an optional Bedrock
-# -v1:0; a four-digit -0613 or -2411; a three-digit -001; -v2:0). So gpt-4o / gpt-4o-2024-08-06
-# and claude-sonnet-4-5 / claude-sonnet-4-5-20250929 match; gpt-5 / gpt-5-mini-2025-08-07 and
-# gpt-4o / claude-3-haiku do not.
+# -v1:0; a four-digit -0613 or -2411; a three-digit -001; -v2:0); then a trailing -0 minor version.
+# So gpt-4o / gpt-4o-2024-08-06, claude-sonnet-4-5 / claude-sonnet-4-5-20250929 and
+# claude-opus-4-0 / claude-opus-4-20250514 match; gpt-5 / gpt-5-mini-2025-08-07 and
+# gpt-4o / claude-3-haiku do not. The -0 rule is Anthropic's alias scheme: its models overview
+# (platform.claude.com/docs/en/about-claude/models/overview, read 28 Dec 2026) lists
+# claude-opus-4-0 and claude-sonnet-4-0 as the aliases of claude-opus-4-20250514 and
+# claude-sonnet-4-20250514.
+#
+# Aliases no rule can reduce are listed in aliases, as (requested family, served family) pairs.
+# The default holds the documented ones: gpt-4-turbo-preview, whose default snapshot is
+# gpt-4-0125-preview (developers.openai.com/api/docs/models/gpt-4-turbo-preview, read 28 Dec 2026).
+# Both were reported in review of PR #27.
 #
 # Names. gen_ai.request.model, gen_ai.response.model and gen_ai.operation.name are standard
 # OpenTelemetry names, read as they are. Evidence adds gen_ai.provider.name (gen_ai.system before
@@ -39,9 +48,11 @@
 #   - Both names must be written. gen_ai.response.model is Recommended, not Required: a call
 #     without it is skipped, not judged.
 #   - A requested name that is not a model name gives a false alarm: an Azure OpenAI deployment
-#     name (my-gpt4-prod) is sent as the model, and the reply names the model behind it. List such
-#     pairs (requested family, served family) in aliases. So do a vendor's own aliases that the
-#     version rules above do not reduce (gemini-flash-latest served as gemini-2.5-flash).
+#     name (my-gpt4-prod) is sent as the model, and the reply names the model behind it. Add such
+#     pairs (requested family, served family) to aliases, keeping the defaults. So do a vendor's own
+#     aliases that the rules above do not reduce and the default list lacks (gemini-flash-latest
+#     served as gemini-2.5-flash). An alias that moves to a new model family is a real change of
+#     model and fires until the list is updated.
 #   - Not Dunetrace's mid-run downgrade. When the app itself asks for a cheaper model on a later
 #     call (its own retry or fallback), the requested and served models agree on every call and
 #     this rule is silent; telling a downgrade from a switch between equals needs a model ranking.
@@ -62,10 +73,11 @@ fix_class: provider.pin_model
 
 params:
   aliases:
-    default: []
+    default: [[gpt-4-turbo-preview, gpt-4-0125-preview]]
     description: >
       (requested family, served family) pairs that name the same model, compared after the
-      reduction in the header: an Azure deployment name and its model, or a vendor alias.
+      reduction in the header. The default lists documented vendor aliases the reduction cannot
+      derive; add an Azure deployment name and its model.
 
 when:
   span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
