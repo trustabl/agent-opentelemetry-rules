@@ -962,6 +962,7 @@ otel_e_additions:
 # ============================================================
 # Additive: nothing above changes. All three use the per_trace_id_and_agent_id window or
 # per_trace_id and skip_nested_in_same_span_type from otel_e_additions where they apply.
+# tool_thrashing is shadow: true (record without alerting) until its false-positive rate is known.
 otel_f_additions:
   when.condition.fields_differ:
     type: object
@@ -970,9 +971,10 @@ otel_f_additions:
       normalize function is applied to each, unless the normalized pair is listed in the parameter
       named by unless_pair_in. A span missing either field is skipped. normalize: model_family
       lower-cases and trims, drops everything up to the last "/", a Bedrock region prefix (us.,
-      eu., apac., us-gov., global.) and one trailing version marker (-latest; a date -YYYY-MM-DD,
-      -YYYYMMDD or @YYYYMMDD with an optional -vN:M; -NNNN; -NNN; -vN:M), so dated snapshots of a
-      model compare equal.
+      eu., apac., us-gov., global.), one trailing version marker (-latest; a date -YYYY-MM-DD,
+      -YYYYMMDD or @YYYYMMDD with an optional -vN:M; -NNNN; -NNN; -vN:M) and then a trailing -0
+      minor version, so dated snapshots of a model and Anthropic's -0 aliases compare equal. The
+      parameter's default may list pairs (documented vendor aliases).
     example:
       fields_differ:
         left: gen_ai.request.model
@@ -999,19 +1001,21 @@ otel_f_additions:
         min_distinct: 2
     used_by: tool_thrashing
 
-  when.condition.back_delegations:
+  when.condition.repeated_delegations:
     type: object, with gte beside it
     description: >
       Reads delegations in the window: a span matching `span` (invoke_agent) whose agent
       (agent_field, or agent_fallback_field when that is empty) is written, under the nearest
       ancestor span matching `span` with an agent, when the two agents differ; the ancestor's agent
       delegated to the span's. Orders them by order_by (start_time, then span id) and counts the
-      delegations whose target was the source of an earlier delegation. True when the count is at
-      least gte.
+      repeated ones: a delegation with the same source and target as an earlier one, where between
+      the two a delegation went into the source from an agent reached since the earlier one (control
+      came back from downstream). True when the count is at least gte. A hub routing to different
+      agents, and an orchestrator calling the same worker again, repeat nothing.
     example:
-      back_delegations:
+      repeated_delegations:
         agent_field: gen_ai.agent.name
         agent_fallback_field: gen_ai.agent.id
         order_by: start_time
-      gte: min_back_delegations
+      gte: min_repeated_delegations
     used_by: delegation_loop

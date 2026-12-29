@@ -736,30 +736,35 @@ against production traffic.
 
 ## OTEL-F: served model, tool thrashing, delegation loop
 
-Three rules, all active, reading only standard OpenTelemetry names (no `trustabl.*` key; the labels
-spec is not touched). Sources, quotes and limits are in each rule header.
+Three rules reading only standard OpenTelemetry names (no `trustabl.*` key; the labels spec is not
+touched). Two are active; `tool_thrashing` is shadow (recorded, not alerted) until its
+false-positive rate is known. Sources, quotes and limits are in each rule header.
 
-| Rule | Severity | Fix class | Source | Reads |
-|---|---|---|---|---|
-| [`served_model_mismatch`](rules/served_model_mismatch.yaml) | medium | `provider.pin_model` | Dunetrace `MODEL_FALLBACK_DRIFT` (idea) | `gen_ai.request.model`, `gen_ai.response.model` |
-| [`tool_thrashing`](rules/tool_thrashing.yaml) | medium | `agent.cap_steps` | Dunetrace `TOOL_THRASHING`, LoopBuster, agent-guard | `gen_ai.tool.name` |
-| [`delegation_loop`](rules/delegation_loop.yaml) | high | `agent.cap_delegation_depth` | Dunetrace `DELEGATION_LOOP` | `gen_ai.agent.name`, `gen_ai.agent.id` |
+| Rule | Severity | Fix class | Source | Reads | Shadow |
+|---|---|---|---|---|---|
+| [`served_model_mismatch`](rules/served_model_mismatch.yaml) | medium | `provider.pin_model` | Dunetrace `MODEL_FALLBACK_DRIFT` (idea) | `gen_ai.request.model`, `gen_ai.response.model` | no |
+| [`tool_thrashing`](rules/tool_thrashing.yaml) | medium | `agent.cap_steps` | Dunetrace `TOOL_THRASHING`, LoopBuster, agent-guard | `gen_ai.tool.name` | yes |
+| [`delegation_loop`](rules/delegation_loop.yaml) | high | `agent.cap_delegation_depth` | Dunetrace `DELEGATION_LOOP` | `gen_ai.agent.name`, `gen_ai.agent.id` | no |
 
 - `served_model_mismatch`: a call answered by a different model than the one requested, after both
-  names are reduced to a model family so dated snapshots match (`gpt-4o` / `gpt-4o-2024-08-06`).
-  Catches router fallbacks and substitutions. Dunetrace's mid-run downgrade, where the app itself
-  asks for a cheaper model, needs a model ranking and is not taken. Azure deployment names need
-  `aliases`.
-- `tool_thrashing`: one agent's tool calls contain a cycle of 2 to 4 tool names, at least two
-  distinct, repeated 3 times back to back (a two-tool ping-pong over 6 calls, as in Dunetrace).
-  Tool names only, so steady search-then-read work can trip it; the threshold is a parameter.
-- `delegation_loop`: agents hand control back to an agent that had passed it on, 3 or more times in
-  a run (a two-agent ping-pong over five agent runs, Dunetrace's boundary). Reads handoffs and
-  agents run as tools as OpenLIT records them. Agents are told apart by name, because OpenLIT writes
-  a new `gen_ai.agent.id` for every agent run.
+  names are reduced to a model family so dated snapshots match (`gpt-4o` / `gpt-4o-2024-08-06`,
+  and Anthropic's `claude-opus-4-0` / `claude-opus-4-20250514`). Documented aliases no rule can
+  reduce are in `aliases` by default (`gpt-4-turbo-preview` / `gpt-4-0125-preview`); Azure
+  deployment names are added there. Catches router fallbacks and substitutions. Dunetrace's mid-run
+  downgrade, where the app itself asks for a cheaper model, needs a model ranking and is not taken.
+- `tool_thrashing` (shadow): one agent's tool calls contain a cycle of 2 to 4 tool names, at least
+  two distinct, repeated 3 times back to back (a two-tool ping-pong over 6 calls, as in Dunetrace).
+  Tool names only, so ordinary work trips it too (a coding agent reading and editing three
+  different files); comparing `trustabl.tool.input_fp` as well is the path to making it active.
+- `delegation_loop`: control goes round the same path more than once: an agent hands control to the
+  same agent again after it came back from downstream, 2 or more times in a run (a two-agent
+  ping-pong over five agent runs, Dunetrace's boundary). A hub routing to different agents once
+  each, and an orchestrator calling the same worker again, are silent. Reads handoffs and agents
+  run as tools as OpenLIT records them. Agents are told apart by name, because OpenLIT writes a new
+  `gen_ai.agent.id` for every agent run.
 
 New IR forms (`fields_differ` with `normalize: model_family`, `repeating_cycle`,
-`back_delegations`) are in `rule-ir-schema.yaml` under `otel_f_additions`. Tested in chdb 4.5.1 and
+`repeated_delegations`) are in `rule-ir-schema.yaml` under `otel_f_additions`. Tested in chdb 4.5.1 and
 2.0.4 with both analyzers (`translations/openlit/tests/run_otel_batch_f_queries.py`), with mutation
 checks, and end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
 
