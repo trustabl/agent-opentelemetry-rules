@@ -389,20 +389,21 @@ Five queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/
 
 ## OTEL-F queries (served model, tool thrashing, delegation loop)
 
-Three queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). All are active
-and read only standard OpenTelemetry names; none uses a `trustabl.*` key.
+Three queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). They read only
+standard OpenTelemetry names; none uses a `trustabl.*` key. `tool_thrashing` is shadow.
 
 | Rule | Query | Shadow |
 |---|---|---|
 | `served_model_mismatch` | [`served_model_mismatch.sql`](served_model_mismatch.sql) | no |
-| `tool_thrashing` | [`tool_thrashing.sql`](tool_thrashing.sql) | no |
+| `tool_thrashing` | [`tool_thrashing.sql`](tool_thrashing.sql) | yes |
 | `delegation_loop` | [`delegation_loop.sql`](delegation_loop.sql) | no |
 
 - `served_model_mismatch` reduces `gen_ai.request.model` and `gen_ai.response.model` to a family
-  with three `replaceRegexpOne` calls (path, Bedrock region prefix, one trailing version marker; the
-  pattern is the `version_suffix` constant in the `WITH` line) and gives one row per trace, agent
-  and model pair whose families differ, with the call count. `aliases` is an
-  `Array(Tuple(String, String))` of family pairs to ignore (Azure deployment names).
+  with four `replaceRegexpOne` calls (path, Bedrock region prefix, one trailing version marker, then
+  a trailing `-0`; the version pattern is the `version_suffix` constant in the `WITH` line) and gives
+  one row per trace, agent and model pair whose families differ, with the call count. `aliases` is
+  an `Array(Tuple(String, String))` of family pairs to ignore; its default holds documented vendor
+  aliases (`gpt-4-turbo-preview` / `gpt-4-0125-preview`). Add Azure deployment names to it.
 - `tool_thrashing` sorts each agent's tool names, then checks every cycle length L from
   `min_cycle_length` to `max_cycle_length` at every start: the window of L x `min_repetitions` names
   must repeat its first L (`arrayAll` over the window) with at least two distinct names among them.
@@ -411,21 +412,24 @@ and read only standard OpenTelemetry names; none uses a `trustabl.*` key.
 - `delegation_loop` builds a per-trace `Map(SpanId, (ParentSpanId, agent))`, where the agent is
   `gen_ai.agent.name` (or `gen_ai.agent.id`) on `invoke_agent` spans only, walks each agent span up
   to its nearest agent ancestor (`arrayFold`, 64 levels) to get delegation edges, orders them and
-  counts edges whose target was an earlier edge's source. The row lists the back count, all edges
-  as "a -> b", and the agents in back edges.
+  counts repeated edges: same source and target as an earlier edge (`arrayLastIndex`), with an edge
+  into the source between them whose own source was reached since the earlier edge (a return from
+  downstream). The row lists the repeated count, all edges as "a -> b", and the agents in repeated
+  edges.
 - All three use the same agent lookup and one-call-once handling as OTEL-E (`LIMIT 1 BY TraceId,
   SpanId`; a span inside a span of the same type is skipped where calls are counted).
 - ClickHouse 24.4: `replaceRegexpOne`, `arrayFold`, `arrayAll`, `arrayFlatten`, `arrayEnumerate`,
   `arrayCount`, `LIMIT 1 BY`; the e2e run used 24.4.1.
 - Test: `python3 translations/openlit/tests/run_otel_batch_f_queries.py` (served models: routers,
-  smaller and larger models, a deployment name, twelve dated or aliased spellings of the same model
+  smaller and larger models, a deployment name, fifteen dated or aliased spellings of the same model
   that must stay silent, missing and blank names, the SDK's nested span, a span stored twice;
   thrashing: two-, three- and four-tool cycles, two and a half rounds, five-tool cycles, one tool,
   a broken cycle, a cycle the agent broke out of, two cycles in one run, two agents interleaved,
   duplicates; delegation: handoff and nested ping-pongs of four, five and six runs, a three-agent
-  cycle, an orchestrator calling one worker five times, ids without names, one name with a new id
-  per run, an agent nested in itself, chat spans with agent names, a span stored twice; parameter
-  variants; both analyzers).
+  cycle, a hub routing to three agents once each (handoffs and nested), a hub sending billing work
+  twice, an orchestrator calling one worker five times, an orchestrator -> worker -> sub-worker
+  tree three times, ids without names, one name with a new id per run, an agent nested in itself,
+  chat spans with agent names, a span stored twice; parameter variants; both analyzers).
 
 ## OTL-124 queries (agent output display)
 

@@ -1,6 +1,8 @@
--- trustabl.tool_thrashing -> OpenLIT / ClickHouse
+-- trustabl.tool_thrashing -> OpenLIT / ClickHouse   (SHADOW)
 --
 -- Rule source: ../../rules/tool_thrashing.yaml
+-- SHADOW: record without alerting. Tool names alone also match ordinary work (a coding agent that
+--   reads and edits three different files cycles read, edit three times); observe its rate first.
 -- Standard OpenTelemetry names: gen_ai.tool.name, gen_ai.operation.name, gen_ai.agent.id. No
 --   trustabl.* label.
 -- Fires per agent in a run (TraceId and agent id) whose execute_tool spans, ordered by start time
