@@ -94,8 +94,13 @@ for i, (rq, sv) in enumerate([("gpt-4o", "gpt-4o-2024-08-06"),                  
                               ("GPT-4o ", "gpt-4o-2024-08-06"),
                               ("o1", "o1-2024-12-17"),
                               ("anthropic.claude-3-haiku-20240307-v1:0", "anthropic.claude-3-haiku-20240307-v1:0"),
-                              ("claude-3-5-haiku@20241022", "claude-3-5-haiku-20241022")]):
+                              ("claude-3-5-haiku@20241022", "claude-3-5-haiku-20241022"),
+                              ("claude-opus-4-0", "claude-opus-4-20250514"),       # review of PR #27:
+                              ("claude-sonnet-4-0", "claude-sonnet-4-20250514"),   #   Anthropic -0 aliases
+                              ("gpt-4-turbo-preview", "gpt-4-0125-preview")]):     #   a default alias
     call(f"sm_same_{i}", "c1", rq, sv)
+call("sm_alias_other", "c1", "claude-opus-4-0", "claude-sonnet-4-20250514")  # fires: another model
+call("sm_turbo_other", "c1", "gpt-4-turbo-preview", "gpt-4o-2024-08-06")       # fires: not the alias's
 call("sm_no_served", "c1", "gpt-5", None)                                          # silent: nothing to compare
 call("sm_no_requested", "c1", None, "gpt-5-mini")                                  # silent
 call("sm_blank_served", "c1", "gpt-5", "")                                         # silent
@@ -190,7 +195,23 @@ nested("dl_nested5", TB * 2 + ["triage"])                 # fires: 4 delegations
 nested("dl_nested4", TB * 2)                              # silent: 2 back (Dunetrace's 4 runs)
 handoffs("dl_handoff6", TB * 3)                           # fires: 5 handoffs, 4 back
 handoffs("dl_handoff2", TB)                               # silent: one handoff
-nested("dl_three", ["a", "b", "c", "a", "b", "c"])        # fires: a three-agent cycle, 3 back
+nested("dl_three", ["a", "b", "c", "a", "b", "c"])        # fires: a three-agent cycle, 2 repeated
+# Review of PR #27: a hub routing to different agents once each is not a loop.
+handoffs("dl_hub", ["triage", "billing", "triage", "refund", "triage", "shipping", "triage"])  # silent
+nested("dl_hub_nested", ["triage", "billing", "triage", "refund", "triage", "shipping", "triage"])  # silent
+handoffs("dl_hub_revisit", ["triage", "billing", "triage", "refund", "triage", "billing", "triage"])  # fires
+span("dl_tree3", "wf", "invoke_workflow", attrs={"gen_ai.operation.name": "invoke_workflow"}, ago=95)
+oturn = run("dl_tree3", "o", "orchestrator", parent="wf", ago=94)
+for i in range(3):                                        # silent: orchestrator -> worker -> sub-worker,
+    span("dl_tree3", f"tool{i}", "execute_tool w", parent=oturn,   # three times (called again from above)
+         attrs={"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "w"}, ago=90 - i * 2)
+    wturn = run("dl_tree3", f"w{i}", "worker", parent=f"tool{i}", ago=89.9 - i * 2)
+    span("dl_tree3", f"wtool{i}", "execute_tool x", parent=wturn,
+         attrs={"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "x"}, ago=89.5 - i * 2)
+    run("dl_tree3", f"x{i}", "sub_worker", parent=f"wtool{i}", ago=89.4 - i * 2)
+nested("dl_self_in_loop", TB * 2 + ["triage"])            # fires: delegations 4; triage nested in itself
+span("dl_self_in_loop", "self", "invoke_agent triage", parent="r4_turn",   # is not a delegation
+     attrs={"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "triage"}, ago=85)
 nested("dl_new_ids", ["x", "y", "x", "y", "x"])            # fires: one name, a new id per run (OpenLIT)
 span("dl_orch", "wf", "invoke_workflow", attrs={"gen_ai.operation.name": "invoke_workflow"}, ago=95)
 oturn = run("dl_orch", "o", "orchestrator", parent="wf", ago=94)
@@ -209,7 +230,7 @@ parent = ""
 for i, aid in enumerate(["p", "q", "p", "q", "p"]):     # fires: no names, the id decides
     id_only("dl_id_fallback", f"r{i}", aid, parent, 90 - i)
     parent = f"r{i}"
-nested("dl_dup_rows", TB * 2)                             # silent: 4 runs, one span stored twice
+nested("dl_dup_rows", TB * 2 + ["triage"])                # fires: delegations 4, not 5 (r3 stored twice)
 run("dl_dup_rows", "r3", "billing", parent="wrap2", ago=87)
 parent = ""
 for i in range(5):                                        # silent: an agent nested in itself
@@ -244,10 +265,13 @@ SM_FIRE = {"sm_router/openrouter/openai/gpt-4o>anthropic/claude-3-haiku", "sm_ch
            "sm_upgrade/gpt-4o-mini>gpt-4o-2024-08-06", "sm_azure/my-gpt4-prod>gpt-4o-2024-08-06",
            "sm_by_name/gpt-5>gpt-5-mini", "sm_two_pairs/gpt-5>gpt-5-mini",
            "sm_two_pairs/claude-opus-4-1>claude-3-5-haiku-20241022", "sm_agent/gpt-5>gpt-5-mini",
-           "sm_nested_dup/claude-opus-4-1>claude-3-5-haiku-20241022", "sm_dup_rows/gpt-5>gpt-5-mini"}
+           "sm_nested_dup/claude-opus-4-1>claude-3-5-haiku-20241022", "sm_dup_rows/gpt-5>gpt-5-mini",
+           "sm_alias_other/claude-opus-4-0>claude-sonnet-4-20250514",
+           "sm_turbo_other/gpt-4-turbo-preview>gpt-4o-2024-08-06"}
 TT_FIRE = {"tt_pair6/", "tt_triple/", "tt_quad/", "tt_earlier/", "tt_long/", "tt_by_name/", "tt_aaba/",
            "tt_agent_one/worker", "tt_nested_dup/", "tt_dup_rows/", "tt_two_cycles/"}
-DL_FIRE = {"dl_nested5", "dl_handoff6", "dl_three", "dl_new_ids", "dl_id_fallback", "dl_by_name"}
+DL_FIRE = {"dl_nested5", "dl_handoff6", "dl_three", "dl_new_ids", "dl_id_fallback", "dl_by_name",
+           "dl_hub_revisit", "dl_dup_rows", "dl_self_in_loop"}
 CASES = {
     "served_model_mismatch": (key_model, "sm_", SM_FIRE, {
         "sm_router/openrouter/openai/gpt-4o>anthropic/claude-3-haiku": {
@@ -271,19 +295,27 @@ CASES = {
         "tt_dup_rows/": {"tool_calls": 6},
     }),
     "delegation_loop": (key_trace, "dl_", DL_FIRE, {
-        "dl_nested5": {"back_delegations": 3, "delegations": 4, "loop_agents": ["billing", "triage"],
+        "dl_nested5": {"repeated_delegations": 2, "delegations": 4, "loop_agents": ["billing", "triage"],
                        "delegation_sequence": ["triage -> billing", "billing -> triage", "triage -> billing",
                                                "billing -> triage"], "severity": "high"},
-        "dl_handoff6": {"back_delegations": 4, "delegations": 5},
-        "dl_three": {"back_delegations": 3, "loop_agents": ["a", "b", "c"]},
+        "dl_handoff6": {"repeated_delegations": 3, "delegations": 5},
+        "dl_three": {"repeated_delegations": 2, "loop_agents": ["a", "b", "c"]},
+        "dl_hub_revisit": {"repeated_delegations": 2, "delegations": 6, "loop_agents": ["billing", "triage"]},
+        "dl_dup_rows": {"delegations": 4, "repeated_delegations": 2},
+        "dl_self_in_loop": {"delegations": 4},
         "dl_id_fallback": {"loop_agents": ["p", "q"]},
     }),
 }
 VARIANTS = [
-    ("aliases for the Azure deployment", "served_model_mismatch",
-     "CAST([], 'Array(Tuple(String, String))') AS aliases",
-     "CAST([('my-gpt4-prod', 'gpt-4o')], 'Array(Tuple(String, String))') AS aliases",
+    ("aliases plus the Azure deployment", "served_model_mismatch",
+     "CAST([('gpt-4-turbo-preview', 'gpt-4-0125-preview')], 'Array(Tuple(String, String))') AS aliases",
+     "CAST([('gpt-4-turbo-preview', 'gpt-4-0125-preview'), ('my-gpt4-prod', 'gpt-4o')], "
+     "'Array(Tuple(String, String))') AS aliases",
      SM_FIRE - {"sm_azure/my-gpt4-prod>gpt-4o-2024-08-06"}),
+    ("no default aliases", "served_model_mismatch",
+     "CAST([('gpt-4-turbo-preview', 'gpt-4-0125-preview')], 'Array(Tuple(String, String))') AS aliases",
+     "CAST([], 'Array(Tuple(String, String))') AS aliases",
+     SM_FIRE | {"sm_same_14/gpt-4-turbo-preview>gpt-4-0125-preview"}),
     ("lookback 7300 s", "served_model_mismatch", "600 AS lookback_s", "7300 AS lookback_s",
      SM_FIRE | {"sm_old/gpt-5>gpt-5-mini"}),
     ("min_repetitions 2", "tool_thrashing", "3 AS min_repetitions", "2 AS min_repetitions",
@@ -292,10 +324,10 @@ VARIANTS = [
      TT_FIRE | {"tt_five/"}),
     ("min_cycle_length 3", "tool_thrashing", "2 AS min_cycle_length", "3 AS min_cycle_length",
      {"tt_triple/", "tt_quad/", "tt_aaba/"}),
-    ("min_back_delegations 2", "delegation_loop", "3 AS min_back_delegations", "2 AS min_back_delegations",
-     DL_FIRE | {"dl_nested4", "dl_dup_rows"}),
-    ("min_back_delegations 4", "delegation_loop", "3 AS min_back_delegations", "4 AS min_back_delegations",
-     {"dl_handoff6"}),
+    ("min_repeated_delegations 1", "delegation_loop", "2 AS min_repeated_delegations",
+     "1 AS min_repeated_delegations", DL_FIRE | {"dl_nested4"}),
+    ("min_repeated_delegations 3", "delegation_loop", "2 AS min_repeated_delegations",
+     "3 AS min_repeated_delegations", {"dl_handoff6"}),
 ]
 
 
