@@ -40,13 +40,16 @@ EXPECT = {
     # lb_creds2_dup: two reads, one exported twice (silent).
     "repeated_credential_reads": {"lb_creds3"},
     "skill_digest_unverified": {"acs_false"},
-    # OTEL-F. md_dated / md_an_dated: dated snapshots of the model asked for (silent); md_an_sub is
+    # OTEL-F. md_dated / md_an_dated: dated snapshots of the model asked for, md_an_alias /
+    # md_turbo_alias: claude-opus-4-0 and gpt-4-turbo-preview answered by their snapshots (silent); md_an_sub is
     # one row although the Anthropic SDK's span names the same two models inside OpenLIT's.
     "served_model_mismatch": {"md_router", "md_cheaper", "md_an_sub"},
     # ag_thrash_short: two rounds then another tool (silent).
     "tool_thrashing": {"ag_thrash2", "ag_thrash3"},
     # handoffs (Agent.handoffs) and agents run as tools (Agent.as_tool), five or six runs; one
-    # delegation each in the _once scenarios; ag_fanout delegates forward only.
+    # delegation each in the _once scenarios; ag_fanout delegates forward only. ag_handoff_hub: triage
+    # routes to billing, refund and shipping once each and gets control back each time (silent);
+    # ag_worker_tree: orchestrator -> worker -> sub-worker three times (silent).
     "delegation_loop": {"ag_handoff_loop", "ag_nested_loop"},
 }
 bad = 0

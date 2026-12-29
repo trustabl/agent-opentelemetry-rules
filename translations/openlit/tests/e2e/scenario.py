@@ -109,6 +109,17 @@ def nested_chain(names):
     asyncio.run(Runner.run(nxt, "Sort this out."))
 
 
+def worker_tree(calls):
+    """An orchestrator calls a worker (Agent.as_tool) `calls` times; the worker calls a sub-worker
+    (Agent.as_tool) each time. Forward delegation only."""
+    from agents import Runner
+    sub = make_agent("sub_worker", [])
+    worker = make_agent("worker", ["w_sub"], tools=[sub.as_tool(tool_name="w_sub", tool_description="Ask.")])
+    orch = make_agent("orchestrator", ["w_worker"] * calls,
+                      tools=[worker.as_tool(tool_name="w_worker", tool_description="Ask.")])
+    asyncio.run(Runner.run(orch, "Sort this out."))
+
+
 def export_twice():
     """Export every span marked e2e.export_twice a second time, as an exporter retry after a lost
     acknowledgement does: the receiver stores the same (TraceId, SpanId) twice."""
@@ -192,6 +203,13 @@ S = {
     "ag_handoff_once": lambda: handoff_loop(["triage", "billing"], ["transfer_to_billing"]),
     "ag_nested_loop": lambda: nested_chain(["triage", "billing"] * 2 + ["triage"]),
     "ag_nested_once": lambda: nested_chain(["triage", "billing"]),
+    # review of PR #27
+    "ag_handoff_hub": lambda: handoff_loop(["triage", "billing", "refund", "shipping"],
+                                           ["transfer_to_billing", "transfer_to_triage", "transfer_to_refund",
+                                            "transfer_to_triage", "transfer_to_shipping", "transfer_to_triage"]),
+    "ag_worker_tree": lambda: worker_tree(3),
+    "md_an_alias": lambda: anthropic_calls(["claude-opus-4-0"]),
+    "md_turbo_alias": lambda: openai_calls(["gpt-4-turbo-preview"]),
     # repeated_credential_reads (labels SDK) / skill_digest_unverified (ACS names)
     "lb_creds3": lambda: manual_tools("creds3"),
     "lb_creds2": lambda: manual_tools("creds2"),

@@ -23,7 +23,9 @@ SERVED = {"gpt-4o": "gpt-4o-2024-08-06",                         # dated snapsho
           "openrouter/openai/gpt-4o": "anthropic/claude-3-haiku",  # a router's fallback
           "gpt-5": "gpt-5-mini-2025-08-07",                       # a cheaper model answered
           "claude-sonnet-4-5": "claude-sonnet-4-5-20250929",      # dated snapshot
-          "claude-opus-4-1": "claude-3-5-haiku-20241022"}         # a proxy's substitute
+          "claude-opus-4-1": "claude-3-5-haiku-20241022",         # a proxy's substitute
+          "claude-opus-4-0": "claude-opus-4-20250514",            # Anthropic's alias -> snapshot
+          "gpt-4-turbo-preview": "gpt-4-0125-preview"}            # OpenAI's alias -> snapshot
 
 
 def completion(model, content, finish, prompt, out, tool_calls=None):
