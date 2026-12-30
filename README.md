@@ -630,7 +630,9 @@ spec was not touched. Sources, quotes and limits are in each rule header.
 | [`server_tool_call_ungoverned`](rules/server_tool_call_ungoverned.yaml) | medium | `policy.cover_server_tools` | no |
 
 - `cut_short_generation_answered`: a final answer whose last inference span ended with `length`,
-  `interrupted`, `error` or `content_filter` in `gen_ai.response.finish_reasons`.
+  `interrupted`, `error` or `content_filter` in `gen_ai.response.finish_reasons`, or a provider's own
+  spelling of an output-limit stop (`max_tokens` for Anthropic and Bedrock, `MAX_TOKENS` for Gemini
+  and Cohere, `model_length` for Mistral, `max_output_tokens` for the OpenAI Responses API).
 - `credential_in_span_identity`: URL userinfo, a credential query parameter or a token-like final path
   segment in a span name, `url.full` or `server.address`. The evidence never copies the value.
 - `tool_egress_internal_address`: an HTTP client span under an `execute_tool` span whose

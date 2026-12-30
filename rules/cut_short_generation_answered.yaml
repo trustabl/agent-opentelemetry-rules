@@ -35,11 +35,24 @@
 #   - gen_ai.response.finish_reasons is Development stability and Recommended, not Required: an
 #     instrumentation that does not write it is not seen.
 #   - Only the last inference span of the trace is judged. A cut-short call that a later call
-#     redid is silent. A run with several agents judges the trace's last inference span, whichever
-#     agent made it.
+#     redid is silent. An inference span whose parent is also an inference span is skipped: it is
+#     the same call recorded twice. The Anthropic Python SDK (2.25.0, scope
+#     com.anthropic.sdk.python) emits its own anthropic.messages.create span, gen_ai.operation.name
+#     chat, inside OpenLIT's chat span; it starts later and has no gen_ai.response.finish_reasons
+#     (its stop reason is anthropic.message.stop_reason), so without the skip it was the "last"
+#     span and every Anthropic run was silent. A span stored twice (same trace id and span id, as
+#     an exporter retry writes it) counts once: it is the same last span, and the result is one row
+#     per run. A run with several agents judges the trace's last inference span, whichever agent
+#     made it.
 #   - A position can be any of the reasons: one cut-short generation among several candidates
-#     counts. The reasons are the spec's spelling; a provider that writes its own (max_tokens)
-#     needs it added to cut_short_reasons.
+#     counts. The comparison is exact, so each provider's spelling of an output-limit stop is
+#     listed: length (the spec's, OpenAI's, Mistral's), max_tokens (Anthropic, Bedrock Converse),
+#     MAX_TOKENS (Gemini, Cohere), model_length (Mistral, full context window), max_output_tokens
+#     (OpenAI Responses API). Instrumentations pass the provider's word through: OpenLIT 1.45.1's
+#     Anthropic instrumentation writes max_tokens. Without these the rule could not fire for an
+#     Anthropic or Gemini agent: every provider's spelling counts. Providers' own words for a filtered or refused generation (Gemini SAFETY or
+#     RECITATION, Anthropic refusal, Bedrock guardrail_intervened) are not listed yet; add them to
+#     cut_short_reasons to judge them.
 #   - The root is the span with no parent. A trace whose root invoke_agent has a parent in another
 #     service (a remote parent, so ParentSpanId is not empty) is not seen.
 #   - interrupted means the caller closed the stream. A caller that stops reading on purpose, for
@@ -52,8 +65,11 @@ fix_class: agent.handle_truncated_generation
 
 params:
   cut_short_reasons:
-    default: [length, interrupted, error, content_filter]
-    description: Finish reasons that mean the generation did not end by itself.
+    default: [length, max_tokens, MAX_TOKENS, model_length, max_output_tokens, interrupted, error, content_filter]
+    description: >
+      Finish reasons that mean the generation did not end by itself, compared exactly. length,
+      interrupted, error and content_filter are the spec's spelling; max_tokens, MAX_TOKENS,
+      model_length and max_output_tokens are providers' spellings of an output-limit stop.
 
 when:
   span: invoke_agent
@@ -64,6 +80,7 @@ when:
         eq: final_answer
       - last_span_in_trace:
           span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+          skip_nested_in_same_span_type: true
           condition:
             field: gen_ai.response.finish_reasons
             contains_any: cut_short_reasons
