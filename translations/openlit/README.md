@@ -301,8 +301,7 @@ Two queries, one SQL file each, from the 2026-12-11 research feed. Rule files ar
 
 ## OTEL-D queries (model response: truncation loop, empty response)
 
-Two queries, one SQL file each, from Dunetrace's `LLM_TRUNCATION_LOOP` and `EMPTY_LLM_RESPONSE`
-detectors (idea only). Rule files are in [`../../rules/`](../../rules/). Both are active and read
+Two queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). Both are active and read
 only standard OpenTelemetry names; no `trustabl.*` key is added.
 
 | Rule | Query | Shadow |

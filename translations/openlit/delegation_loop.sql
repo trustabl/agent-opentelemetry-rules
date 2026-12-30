@@ -16,7 +16,7 @@
 -- billing, billing -> triage, triage -> billing again. Fires per run (trace) with at least
 -- min_repeated_delegations repeated delegations, ordered by start time (then span id). The default 2
 -- is a second round trip between two agents (triage, billing, triage, billing, triage: five agent
--- runs, Dunetrace's boundary); four runs stay silent. A hub that routes to different agents once
+-- runs); four runs stay silent. A hub that routes to different agents once
 -- each (triage -> billing -> triage -> refund -> triage -> shipping -> triage) repeats nothing and
 -- is silent; so is an orchestrator that calls the same worker many times, even a worker that calls
 -- a sub-worker each time (no delegation comes back up). A cycle through three agents repeats too
