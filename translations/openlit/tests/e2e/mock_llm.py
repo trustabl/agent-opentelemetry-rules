@@ -6,12 +6,15 @@ The model name picks the behaviour:
                                             -bloat reports prompt_tokens = 1000 x message count;
                                             tool1+tool2 in one step calls both in the same turn;
                                             w_* tools are sub-agents and get {"input": ...};
-                                            transfer_to_* are handoffs and get {}
+                                            transfer_to_* are handoffs and get {};
+                                            badjson_*, big_*, blob_*: see tool_args
+The Responses API (/v1/responses) follows the same agent:* plans.
 Anthropic (/v1/messages): claude-length / claude-empty / claude-ok, and claude-tokens-N (a normal
 reply reporting N input tokens).
 SERVED maps a requested model to the model the reply names (a dated snapshot, or a substitute), for
 both APIs: a normal reply.
 """
+import base64
 import json
 import sys
 import time
@@ -26,6 +29,22 @@ SERVED = {"gpt-4o": "gpt-4o-2024-08-06",                         # dated snapsho
           "claude-opus-4-1": "claude-3-5-haiku-20241022",         # a proxy's substitute
           "claude-opus-4-0": "claude-opus-4-20250514",            # Anthropic's alias -> snapshot
           "gpt-4-turbo-preview": "gpt-4-0125-preview"}            # OpenAI's alias -> snapshot
+
+
+def tool_args(name, step):
+    """The arguments string the model sends for a tool call. transfer_to_* (handoffs) get {}, w_*
+    (sub-agents) get {"input": ...}; badjson_* get a string cut off mid-object (not valid JSON);
+    big_* get a 20,000-character value; blob_* a 3,072-character base64 run; others {"q": ...}."""
+    if name.startswith("transfer_to_"):
+        return "{}"
+    if name.startswith("badjson_"):
+        return '{"q": "step %d", "limit": ' % step
+    if name.startswith("big_"):
+        return json.dumps({"q": "x" * 20000})
+    if name.startswith("blob_"):
+        # a file the model encoded itself: 2,304 bytes of binary, 3,072 base64 characters
+        return json.dumps({"q": "upload", "data": base64.b64encode(bytes(range(256)) * 9).decode()})
+    return json.dumps({"input" if name.startswith("w_") else "q": f"step {step}"})
 
 
 def completion(model, content, finish, prompt, out, tool_calls=None):
@@ -55,6 +74,8 @@ class H(BaseHTTPRequestHandler):
         model = body.get("model", "")
         if self.path.endswith("/messages"):
             return self.anthropic(body, model)
+        if self.path.endswith("/responses"):
+            return self.responses_api(body, model)
         if body.get("stream"):
             return self.stream(model)
         if model == "mock-length":
@@ -74,13 +95,35 @@ class H(BaseHTTPRequestHandler):
             if done < len(plan):
                 # w_* tools are sub-agents (Agent.as_tool), whose one argument is `input`
                 tcs = [{"id": f"call_{done}_{i}", "type": "function",
-                        "function": {"name": n, "arguments": json.dumps(
-                            {} if n.startswith("transfer_to_") else
-                            {"input" if n.startswith("w_") else "q": f"step {done}"})}}
+                        "function": {"name": n, "arguments": tool_args(n, done)}}
                        for i, n in enumerate(plan[done])]
                 return self.send(completion(model, None, "tool_calls", prompt, 12, tcs))
             return self.send(completion(model, "Here is what I found.", "stop", prompt, 8))
         return self.send({"error": {"message": f"unknown model {model}"}}, 400)
+
+    def responses_api(self, body, model):
+        """The OpenAI Responses API (the OpenAI Agents SDK's default model), for agent:* plans only:
+        the same plan as chat completions, one function_call item per tool in the step."""
+        head, plan = model.split(":", 1)
+        plan = [step.split("+") for step in plan.split(",")] if plan else []
+        items = body.get("input", [])
+        items = items if isinstance(items, list) else []
+        calls = [i for i in items if isinstance(i, dict) and i.get("type") == "function_call"]
+        done = len({c.get("call_id", "").rsplit("_", 1)[0] for c in calls})
+        if done < len(plan):
+            output = [{"type": "function_call", "id": f"fc_{done}_{i}", "call_id": f"call_{done}_{i}",
+                       "name": n, "arguments": tool_args(n, done), "status": "completed"}
+                      for i, n in enumerate(plan[done])]
+        else:
+            output = [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+                       "content": [{"type": "output_text", "text": "Here is what I found.", "annotations": []}]}]
+        self.send({"id": f"resp_{done}", "object": "response", "created_at": int(time.time()), "status": "completed",
+                   "model": model, "output": output, "error": None, "incomplete_details": None,
+                   "instructions": None, "metadata": {}, "parallel_tool_calls": True, "temperature": 1.0,
+                   "tool_choice": "auto", "tools": [], "top_p": 1.0,
+                   "usage": {"input_tokens": 1500, "output_tokens": 12, "total_tokens": 1512,
+                             "input_tokens_details": {"cached_tokens": 0},
+                             "output_tokens_details": {"reasoning_tokens": 0}}})
 
     def stream(self, model):
         text = "" if model == "mock-empty" else "Hi there."

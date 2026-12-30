@@ -14,8 +14,10 @@ MOCK = os.environ.get("E2E_MOCK_URL", "http://127.0.0.1:8765/v1")
 
 import openlit  # noqa: E402
 
+# cc_* scenarios run with OpenLIT's content capture on (its default): tool arguments, results and
+# tool definitions are recorded. The others turn it off.
 openlit.init(otlp_endpoint=os.environ.get("E2E_OTLP_ENDPOINT", "http://127.0.0.1:4318"), application_name=NAME, environment="e2e",
-             disable_metrics=True, capture_message_content=False)
+             disable_metrics=True, capture_message_content=NAME.startswith("cc_"))
 
 from opentelemetry import trace  # noqa: E402
 
@@ -66,19 +68,61 @@ def make_tool(name, host_span=False):
     return function_tool(fn, name_override=name)
 
 
-def make_agent(name, plan, tools=(), bloat=False, host_span=False):
-    from agents import Agent, OpenAIChatCompletionsModel
+def make_agent(name, plan, tools=(), bloat=False, host_span=False, responses=False):
+    from agents import Agent, OpenAIChatCompletionsModel, OpenAIResponsesModel
     from openai import AsyncOpenAI
     steps = [n for step in plan for n in step.split("+")]
-    own = [make_tool(n, host_span) for n in dict.fromkeys(steps) if n not in {t.name for t in tools}]
-    model = OpenAIChatCompletionsModel(model=("agent-bloat:" if bloat else "agent:") + ",".join(plan),
-                                       openai_client=AsyncOpenAI(base_url=MOCK))
+    # ghost_* tools are requested by the model but not given to the agent
+    own = [make_tool(n, host_span) for n in dict.fromkeys(steps)
+           if n not in {t.name for t in tools} and not n.startswith("ghost_")]
+    kind = OpenAIResponsesModel if responses else OpenAIChatCompletionsModel   # Responses: the SDK default
+    model = kind(model=("agent-bloat:" if bloat else "agent:") + ",".join(plan),
+                 openai_client=AsyncOpenAI(base_url=MOCK))
     return Agent(name=name, instructions="Help.", tools=list(tools) + own, model=model)
 
 
-def agent_run(plan, bloat=False, host_span=False):
-    from agents import Runner
-    asyncio.run(Runner.run(make_agent("support", plan, bloat=bloat, host_span=host_span), "Look this up."))
+def agent_run(plan, bloat=False, host_span=False, max_turns=None, responses=False, return_error=False,
+              handle_max_turns=False):
+    from agents import Runner, RunConfig
+    agent = make_agent("support", plan, bloat=bloat, host_span=host_span, responses=responses)
+    kw = {"max_turns": max_turns} if max_turns else {}
+    if return_error:  # the SDK returns "tool not found" to the model and the run goes on
+        kw["run_config"] = RunConfig(tool_not_found_behavior="return_error_to_model")
+    if handle_max_turns:  # the app's handler turns the limit into a fallback answer: no exception
+        kw["error_handlers"] = {"max_turns": lambda _: "Stopped at the turn limit."}
+    try:
+        asyncio.run(Runner.run(agent, "Look this up.", **kw))
+    except Exception as e:  # MaxTurnsExceeded, ModelBehaviorError: the run fails, as in an app
+        print(f"run ended with {type(e).__name__}: {e}")
+
+
+def chat_with_tools(model, tool_names):
+    """One chat completion that offers tool_names, outside any agent framework."""
+    from openai import OpenAI
+    tools = [{"type": "function", "function": {"name": n, "parameters": {
+        "type": "object", "properties": {"q": {"type": "string"}}}}} for n in tool_names]
+    OpenAI(base_url=MOCK).chat.completions.create(
+        model=model, messages=[{"role": "user", "content": "Look this up."}], tools=tools)
+
+
+def host_loop(plan, cap):
+    """An app's own tool loop on raw chat completions, inside its own root span: it stops after cap
+    model calls whether or not the model is done, and records no error (as LangChain's
+    AgentExecutor returns "Agent stopped due to iteration limit")."""
+    from openai import OpenAI
+    client = OpenAI(base_url=MOCK)
+    tools = [{"type": "function", "function": {"name": n, "parameters": {"type": "object"}}}
+             for n in dict.fromkeys(plan)]
+    messages = [{"role": "user", "content": "Look this up."}]
+    with tracer.start_as_current_span("agent loop"):
+        for _ in range(cap):
+            msg = client.chat.completions.create(model="agent:" + ",".join(plan), messages=messages,
+                                                 tools=tools).choices[0].message
+            messages.append(msg.model_dump(exclude_none=True))
+            if not msg.tool_calls:
+                return
+            for tc in msg.tool_calls:
+                messages.append({"role": "tool", "tool_call_id": tc.id, "content": "ok"})
 
 
 def subagent_run(orchestrator_plan, workers):
@@ -210,6 +254,34 @@ S = {
     "ag_worker_tree": lambda: worker_tree(3),
     "md_an_alias": lambda: anthropic_calls(["claude-opus-4-0"]),
     "md_turbo_alias": lambda: openai_calls(["gpt-4-turbo-preview"]),
+    # OTEL-G (content capture on: cc_*)
+    "cc_ghost_agent": lambda: agent_run(["search_ok", "ghost_lookup"]),
+    "cc_ghost_chat": lambda: chat_with_tools("agent:ghost_lookup", ["search_ok", "kb_ok"]),
+    "cc_known_chat": lambda: chat_with_tools("agent:kb_ok", ["search_ok", "kb_ok"]),
+    "cc_badjson_agent": lambda: agent_run(["badjson_search"]),
+    "cc_badjson_chat": lambda: chat_with_tools("agent:badjson_search", ["badjson_search"]),
+    "cc_big_args": lambda: agent_run(["big_write"]),
+    "cc_blob_args": lambda: agent_run(["blob_upload"]),
+    "cc_clean": lambda: agent_run(["search_ok", "kb_ok"]),
+    "cc_ceiling": lambda: agent_run(["search_ok", "kb_ok"] * 20, max_turns=30),
+    "cc_long_ok": lambda: agent_run(["search_ok"] * 26, max_turns=40),
+    "cc_turn_limit": lambda: agent_run(["search_ok", "kb_ok"] * 5, max_turns=5),
+    # the same runs on the Responses API, the OpenAI Agents SDK's default model
+    "cc_turn_limit_handled": lambda: agent_run(["search_ok", "kb_ok"] * 5, max_turns=5, handle_max_turns=True),
+    "cc_rs_clean": lambda: agent_run(["search_ok", "kb_ok"], responses=True),
+    "cc_rs_ghost": lambda: agent_run(["search_ok", "ghost_lookup"], responses=True),
+    "cc_rs_parallel_ghost": lambda: agent_run(["ghost_lookup+search_ok"], responses=True),
+    "cc_rs_badjson": lambda: agent_run(["badjson_search"], responses=True),
+    "cc_rs_blob": lambda: agent_run(["blob_upload"], responses=True),
+    "cc_rs_turn_limit": lambda: agent_run(["search_ok", "kb_ok"] * 6, max_turns=10, responses=True),
+    "cc_handoff": lambda: handoff_loop(["triage", "billing"], ["transfer_to_billing"]),
+    "cc_ghost_return_error": lambda: agent_run(["ghost_lookup", "search_ok"], return_error=True),
+    # content capture off
+    "ag_ghost_nocap": lambda: agent_run(["search_ok", "ghost_lookup"]),
+    "ag_badjson_nocap": lambda: agent_run(["badjson_search"]),
+    "ag_turn_limit_nocap": lambda: agent_run(["search_ok", "kb_ok"] * 5, max_turns=5),
+    "ag_host_loop_cap": lambda: host_loop(["search_ok", "kb_ok"] * 8, cap=12),
+    "ag_host_loop_done": lambda: host_loop(["search_ok", "kb_ok"] * 5, cap=12),
     # repeated_credential_reads (labels SDK) / skill_digest_unverified (ACS names)
     "lb_creds3": lambda: manual_tools("creds3"),
     "lb_creds2": lambda: manual_tools("creds2"),

@@ -1,4 +1,4 @@
-"""Run the ten OTEL-D/E/F OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
+"""Run the fourteen OTEL-D/E/F/G OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
 compare each query's hits (mapped to scenario = service.name) with the expected set.
 The only edit to each query is the table name (OpenLIT's default database is `openlit`)."""
 import json
@@ -35,8 +35,10 @@ EXPECT = {
     # in three failures before its orchestrator's next call succeeds (fires for the sub-agent);
     # ag_host_dup: two failures, each also written by the app's own execute_tool span (silent).
     "cascading_tool_failure": {"ag_cascade", "ag_sub_streak"},
+    # OTEL-G's badjson runs: the first tool call fails on its malformed arguments, so this rule fires
+    # beside malformed_tool_arguments (ag_badjson_nocap too, which needs no content capture).
     "early_tool_failure": {"ag_early", "ag_recover", "ag_one_tool", "ag_cascade", "ag_sub_streak",
-                           "ag_host_dup"},
+                           "ag_host_dup", "ag_badjson_nocap", "cc_badjson_agent", "cc_rs_badjson"},
     # lb_creds2_dup: two reads, one exported twice (silent).
     "repeated_credential_reads": {"lb_creds3"},
     "skill_digest_unverified": {"acs_false"},
@@ -45,12 +47,32 @@ EXPECT = {
     # one row although the Anthropic SDK's span names the same two models inside OpenLIT's.
     "served_model_mismatch": {"md_router", "md_cheaper", "md_an_sub"},
     # ag_thrash_short: two rounds then another tool (silent).
-    "tool_thrashing": {"ag_thrash2", "ag_thrash3"},
+    # cc_ceiling and cc_rs_turn_limit alternate search and kb until max_turns stops them: the cycle
+    # this shadow rule reads, beside step_ceiling.
+    "tool_thrashing": {"ag_thrash2", "ag_thrash3", "cc_ceiling", "cc_rs_turn_limit"},
     # handoffs (Agent.handoffs) and agents run as tools (Agent.as_tool), five or six runs; one
     # delegation each in the _once scenarios; ag_fanout delegates forward only. ag_handoff_hub: triage
     # routes to billing, refund and shipping once each and gets control back each time (silent);
     # ag_worker_tree: orchestrator -> worker -> sub-worker three times (silent).
     "delegation_loop": {"ag_handoff_loop", "ag_nested_loop"},
+    # OTEL-G. cc_* scenarios run with content capture on, the others off.
+    # cc_ghost_chat: a raw chat call offering two tools and getting a third; OpenLIT writes the
+    # offered list in a log event, not on the span, so there is nothing to compare with (silent, the
+    # limit the rule states). cc_handoff: transfer_to_billing is the handoff's tool (silent).
+    # cc_rs_parallel_ghost: the Responses API reply kept only the known call; the SDK's "Tool not
+    # found" error fires it. ag_ghost_nocap: capture off, fired by the same error.
+    "unknown_tool_requested": {"cc_ghost_agent", "cc_rs_ghost", "cc_rs_parallel_ghost", "cc_ghost_return_error",
+                               "ag_ghost_nocap"},
+    # ag_badjson_nocap: capture off, nothing to read (silent).
+    "malformed_tool_arguments": {"cc_badjson_agent", "cc_badjson_chat", "cc_rs_badjson"},
+    "oversized_tool_arguments": {"cc_big_args", "cc_blob_args", "cc_rs_blob"},
+    # cc_long_ok: 27 model calls under max_turns 40, finished (silent). ag_host_loop_cap: the app's
+    # own loop stops after 12 calls with the model still asking for tools, no error recorded;
+    # ag_host_loop_done: the same loop finishing in 11 calls (silent).
+    # cc_turn_limit_handled: the app's max_turns error handler returns a fallback answer, so no
+    # exception, but the SDK still marks the span.
+    "step_ceiling": {"cc_ceiling", "cc_turn_limit", "cc_rs_turn_limit", "ag_turn_limit_nocap", "ag_host_loop_cap",
+                     "cc_turn_limit_handled"},
 }
 bad = 0
 for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):

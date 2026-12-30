@@ -1,7 +1,7 @@
 # End-to-end test against a real OpenLIT ingest path
 
 The chdb runners in `..` insert synthetic rows straight into the `otel_traces` table. This directory
-instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D and OTEL-E queries on
+instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-G queries on
 what OpenLIT stored:
 
 ```
@@ -16,7 +16,7 @@ OpenLIT otlp-receiver (src/otlp-receiver, built from source)
 ClickHouse 24.4.1 (the version OpenLIT's docker-compose pins), database `openlit`
         |
         v
-run_queries_e2e.py: the ten queries, table name changed to openlit.otel_traces, default and
+run_queries_e2e.py: the fourteen queries, table name changed to openlit.otel_traces, default and
 old analyzer; each hit is mapped back to its scenario by service.name
 ```
 
@@ -39,6 +39,14 @@ It is not part of `run_all.py`: it needs the three services running.
 | `served_model_mismatch` | a router answering `openrouter/openai/gpt-4o` with `anthropic/claude-3-haiku`; `gpt-5` answered by `gpt-5-mini-2025-08-07`; Anthropic `claude-opus-4-1` answered by `claude-3-5-haiku-20241022` (one row, though the SDK's own span names both models too) | `gpt-4o` answered by `gpt-4o-2024-08-06`, `claude-sonnet-4-5` by `claude-sonnet-4-5-20250929`, `claude-opus-4-0` by `claude-opus-4-20250514`, `gpt-4-turbo-preview` by `gpt-4-0125-preview` |
 | `tool_thrashing` (shadow) | an agent cycling two tools three times, and three tools three times | two rounds of two tools and then another tool |
 | `delegation_loop` | two agents handing off to each other (`Agent.handoffs`) over six runs; agents run as tools (`Agent.as_tool`) nested five deep, alternating | one handoff, one nested call, an orchestrator fanning out to three sub-agents, triage handing off to billing, refund and shipping once each and getting control back each time, an orchestrator calling a worker that calls a sub-worker, three times |
+| `step_ceiling` | OpenAI Agents SDK runs over `max_turns` (30 and 5 on Chat Completions, 10 on the Responses API, 5 with content capture off, 5 with an error handler that returns a fallback answer); an app's own loop that stops after 12 model calls with the model still asking for tools | 27 model calls under `max_turns` 40 that finish; the same app loop finishing in 11 calls |
+| `unknown_tool_requested` | the model asking for `ghost_lookup`, which the agent does not have (Chat Completions, Responses API, with the SDK returning the error to the model, and with content capture off); on the Responses API beside a known tool, where OpenLIT keeps only the known call | a handoff's `transfer_to_billing`; a clean run; a raw chat call (OpenLIT puts the offered list in a log event, not on the span, so there is nothing to compare with) |
+| `malformed_tool_arguments` | arguments cut off mid-object, in an agent run (Chat Completions and Responses API) and a raw chat call | the same run with content capture off; well-formed runs |
+| `oversized_tool_arguments` (shadow) | a 20,000-character argument; a 3,072-character base64 argument (Chat Completions and Responses API) | ordinary arguments |
+
+`cc_*` scenarios run with OpenLIT's content capture on (its default), the others with it off. The
+badjson runs also fire `early_tool_failure` (their first tool call fails), and the max-turns runs
+fire the shadow `tool_thrashing` (they alternate two tools): the expected sets include them.
 
 Tool spans for the three tool rules come from OpenLIT's OpenAI Agents instrumentation (failed tools
 carry `error.type = "Error running tool (non-fatal)"`). The credential and skill spans are made by
@@ -60,6 +68,16 @@ the host with the OpenTelemetry SDK, as an app would.
 Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
 
 ## Last run
+
+29 Dec 2026, with OTEL-G: the same versions, 69 scenarios. All fourteen queries hit exactly their
+expected scenarios with both analyzers. What the stored data showed: with content capture on,
+OpenLIT writes the agent's tool names (at most 20) and handoffs on its `invoke_agent` span, and the
+model's reply in `gen_ai.output.messages`, keeping arguments it cannot parse as `{"raw": ...}`; a raw
+OpenAI chat call's tool list goes in a log event, not on the span. The OpenAI Agents SDK marks an
+unknown tool "Tool not found" and a run over its limit "Max turns exceeded" (in `error.type` and the
+status), with or without content capture, and even when the app's `max_turns` error handler returns
+a fallback answer instead of raising. On the Responses API (the SDK's default model) every
+reply's finish reason is "completed", and a reply with two tool calls keeps only the last.
 
 28 Dec 2026, after review of PR #27: the same versions, 44 scenarios. All ten queries hit exactly
 their expected scenarios with both analyzers. On the same stored data, PR #27's first versions also
