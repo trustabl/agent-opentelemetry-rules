@@ -11,8 +11,7 @@
 -- calls fall inside 5 consecutive calls, so a loop the agent later broke out of is reported. A run
 -- of fewer than 5 calls is one window.
 -- One row per (run, fingerprint). step_index is the step_index of the LAST call of the latest
--- window in which that fingerprint has 3 or more calls (Dunetrace v0.6.1: "The signal's step_index
--- is the last call of the latest qualifying window"); call_count is its count in that window.
+-- window in which that fingerprint has 3 or more calls; call_count is its count in that window.
 -- The window is rebuilt from call positions: three same-fingerprint calls at positions p, q, r
 -- (p < q < r) fit one window when r - p <= 4, and the latest window that holds them ends at
 -- min(run length, p + 4).
