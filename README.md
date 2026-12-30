@@ -802,6 +802,40 @@ in `rule-ir-schema.yaml` under `otel_g_additions`. Tested in chdb 4.5.1 and 2.0.
 (`translations/openlit/tests/run_otel_batch_g_queries.py`), with mutation checks, and end to end
 through OpenLIT's own ingest, on Chat Completions and the Responses API (`translations/openlit/tests/e2e/`).
 
+## OTEL-H: handoffs, destructive commands, credential requests, repeated writes, large results
+
+Five rules reading standard OpenTelemetry names, one of OpenLIT's own (`gen_ai.agent.source`) and,
+for one rule, existing `trustabl.tool.*` labels; no name is added and the labels spec is not
+touched. Three are active; `tool_result_requests_credentials` and `oversized_tool_result` are shadow
+until their rates in real use are known. Reasons, sources and limits are in each rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`handoff_failed`](rules/handoff_failed.yaml) | medium | `agent.repair_handoff` | handoff spans (`gen_ai.agent.source`), status, `error.type`, the target's inference calls | no |
+| [`destructive_command_in_tool_call`](rules/destructive_command_in_tool_call.yaml) | high | `policy.require_approval` | `gen_ai.output.messages`, `gen_ai.tool.call.arguments` | no |
+| [`tool_result_requests_credentials`](rules/tool_result_requests_credentials.yaml) | high | `agent.treat_tool_output_as_untrusted` | `gen_ai.tool.call.result` | yes |
+| [`side_effect_repeated_after_success`](rules/side_effect_repeated_after_success.yaml) | high | `tool.add_idempotency_key` | `trustabl.tool.side_effect`, `trustabl.tool.input_fp`, status | no |
+| [`oversized_tool_result`](rules/oversized_tool_result.yaml) | low | `tool.paginate_or_summarize` | `gen_ai.tool.call.result` | yes |
+
+- `handoff_failed`: a handoff that errored ("Handoff invocation failed", "Multiple handoffs
+  requested"), never named its target, or whose target agent produced nothing (empty replies, or a
+  failed run). Tool-based handoffs (`transfer_to_<agent>`) are read too.
+- `destructive_command_in_tool_call`: `rm -rf`, force push, `git reset --hard`, `DROP TABLE`,
+  `terraform destroy` and similar in a tool call's arguments; `--force-with-lease`, `rm -r` and a
+  `DELETE` with a `WHERE` are not matched. The row says whether the command ran.
+- `tool_result_requests_credentials` (shadow): a tool result asking the agent to send an API key,
+  token, password or `.env` file. Negated warnings ("do not share your password") and sign-in form
+  labels ("Enter your password") are not matched; documentation pages that say "paste your API key"
+  are, which is why it is shadow.
+- `side_effect_repeated_after_success`: a call labelled write or irreversible that succeeded and was
+  made again with the same input in the same run (across agents). A retry after a failure is not
+  counted.
+- `oversized_tool_result` (shadow): a tool result of 32 KiB or more.
+
+New IR forms are in `rule-ir-schema.yaml` under `otel_h_additions`. Tested in chdb 4.5.1 and 2.0.4
+with both analyzers (`translations/openlit/tests/run_otel_batch_h_queries.py`), with mutation
+checks, and end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation
