@@ -1,0 +1,78 @@
+# trustabl.side_effect_repeated_after_success
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A write that succeeded and is then made again is a second payment, a second email, a second
+# order. Agents do this when they lose track of a result, re-plan after a handoff, or retry a step
+# that had already worked. tool_loop needs three repeats in five calls, so a single duplicate is
+# missed; that single duplicate is the expensive one.
+#
+# Source (idea only, no text copied): Stripe's API documentation on idempotent requests
+# (docs.stripe.com/api/idempotent_requests): idempotency keys exist so a request can be retried
+# without performing the same operation twice; its engineering writing on the same topic names a
+# charge called twice, and the customer charged twice, as the case they prevent.
+#
+# Fires per run and call when a tool call labelled as a write (trustabl.tool.side_effect in
+# side_effect_classes: write, irreversible) succeeded and the same call was made again later in the
+# same run, at least min_repeats times.
+#   Same call: same gen_ai.tool.name and same trustabl.tool.input_fp or, when there is no
+#     fingerprint, the same gen_ai.tool.call.arguments text.
+#   Succeeded: status not ERROR, no error.type, no trustabl.tool.error_class. A repeat after a failure
+#     is a retry and is not counted; a repeat after the retry worked is.
+#   Run: trustabl.run_id when set, else the trace. Deliberately not per agent: a payment repeated by
+#     a second agent after a handoff is still a second payment.
+# On real OpenLIT data, labels set from inside a tool function (on the current span) land on
+# OpenLIT's execute_tool span.
+#
+# Names. Labels from attribute-profile.yaml: trustabl.tool.side_effect, trustabl.tool.input_fp,
+# trustabl.tool.error_class, trustabl.run_id. Standard OpenTelemetry names: gen_ai.tool.name,
+# gen_ai.tool.call.arguments, error.type; the status is the span's own. No new name is added.
+#
+# Not a duplicate. tool_loop reads three repeats in five calls of any tool; retry_storm reads retries
+# after failures; false_idempotent reads a tool labelled pure that is not. This rule reads one repeat
+# of a write that had already worked.
+#
+# Limits.
+#   - Needs trustabl.tool.side_effect: without the labels SDK no call is known to be a write.
+#   - A repeat the app protects with an idempotency key is harmless but fires: the key is not in the
+#     trace.
+#   - A call that timed out but went through on the server, then retried, is the classic double
+#     charge, and it is missed: the first call is recorded as failed.
+#   - Two intended identical writes (two equal top-ups) fire.
+#   - One call counts once. A row that repeats a span already read is dropped, and an execute_tool
+#     span inside a labelled execute_tool span is skipped. Each evaluation re-reads the window: dedupe
+#     by run id, tool name and call key.
+
+id: trustabl.side_effect_repeated_after_success
+title: A write that already succeeded was made again in the same run
+severity: high
+fix_class: tool.add_idempotency_key
+
+params:
+  side_effect_classes:
+    default: [write, irreversible]
+    description: trustabl.tool.side_effect values whose repeat counts.
+  min_repeats:
+    default: 1
+    description: Calls of the same kind after its first success needed to fire.
+
+when:
+  span: execute_tool
+  window: same_run_id_else_trace
+  condition:
+    repeat_after_success:
+      side_effect_in: side_effect_classes
+      same_call: [gen_ai.tool.name, trustabl.tool.input_fp]
+      same_call_fallback: gen_ai.tool.call.arguments
+      success: {status_not: ERROR, absent: [error.type, trustabl.tool.error_class]}
+      skip_nested_in_labelled_span: true
+    gte: min_repeats
+
+evidence:
+  - gen_ai.tool.name
+  - trustabl.tool.input_fp
+  - trustabl.tool.side_effect
+  - trustabl.run_id
+  - gen_ai.agent.id
+
+shadow: false
