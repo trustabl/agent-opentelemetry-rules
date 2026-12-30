@@ -986,7 +986,8 @@ otel_batch_b_standard_names:
     purpose: >
       Why each generation stopped. interrupted means the caller closed the stream, error that
       generation failed, length and content_filter that it was cut short. Read by
-      cut_short_generation_answered.
+      cut_short_generation_answered, and (compared without case, so each provider's spelling counts)
+      by truncation_loop and empty_model_response.
   - name: gen_ai.operation.name
     on_span: any
     type: string
@@ -1036,3 +1037,123 @@ otel_batch_b_standard_names:
     on_span: any
     type: the span's own fields, read as the pseudo attributes span.name and span.kind
     purpose: credential_in_span_identity reads the name; tool_egress_internal_address needs the kind to be client.
+
+# ============================================================
+# OTEL-D: model response rules (truncation_loop, empty_model_response)
+# ============================================================
+# Standard OpenTelemetry names, used as the conventions define them (semantic-conventions-genai,
+# model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d). None is a trustabl.*
+# label and nothing is added to the labels spec; the instrumentation writes them, not the labels SDK.
+# gen_ai.response.finish_reasons and gen_ai.operation.name are listed under otel_batch_b_standard_names.
+otel_d_standard_names:
+  - name: gen_ai.usage.output_tokens
+    on_span: inference (chat, text_completion, generate_content)
+    type: int (development)
+    source: semantic-conventions-genai registry, commit 56cac97c
+    purpose: >
+      Total output tokens across all modalities, reasoning tokens included. Read by
+      empty_model_response (0 with a normal stop). A missing value is not 0.
+  - name: gen_ai.request.max_tokens
+    on_span: inference
+    type: int (development)
+    source: semantic-conventions-genai registry, commit 56cac97c
+    purpose: The output limit the request asked for. Evidence only, in truncation_loop.
+  - name: gen_ai.request.model
+    on_span: inference
+    type: string
+    purpose: The model the request named. Evidence only, in truncation_loop and empty_model_response.
+
+# ============================================================
+# OTEL-E: context_bloat, cascading_tool_failure, early_tool_failure, repeated_credential_reads,
+# skill_digest_unverified
+# ============================================================
+# gen_ai.usage.input_tokens, error.type, gen_ai.tool.name, trustabl.constraint.data_class and
+# trustabl.constraint.decision are listed above and read as defined there. New here: gen_ai.agent.id
+# (standard) and the ACS-Trace names on the acs.skill.load span (OWASP Agent Control Standard,
+# docs/spec/trace/events.md at commit 394d6c07258b5fc0e62479863291797bf3b399bc). The acs.* names are
+# neither OpenTelemetry conventions nor trustabl.* keys; nothing is added to the labels spec.
+otel_e_names:
+  - name: gen_ai.agent.id
+    on_span: invoke_agent, inference, execute_tool
+    type: string
+    purpose: >
+      Groups one agent's spans in context_bloat and cascading_tool_failure, taken from the span or
+      its nearest ancestor that has it; evidence elsewhere. OpenLIT 1.45.1's OpenAI Agents
+      instrumentation writes it on each agent run's invoke_agent span only, not on chat or tool
+      spans, as a Python object id that is new for every run (not a stable agent identity).
+  - name: acs.skill.digest_verified
+    on_span: acs.skill.load
+    type: boolean (optional in ACS-Trace); OpenLIT's receiver stores it as 'true' or 'false'
+    purpose: skill_digest_unverified fires when it is false.
+  - name: acs.skill.id
+    on_span: acs.skill.load
+    type: string
+    purpose: Evidence (with acs.skill.digest.algorithm, acs.skill.digest.value, acs.skill.load_trigger,
+      acs.skill.load_path, acs.skill.registration_ref, acs.session.id).
+
+otel_f_names:
+  - name: gen_ai.request.model
+    on_span: inference
+    type: string
+    purpose: served_model_mismatch compares it with gen_ai.response.model, both reduced to a model family.
+  - name: gen_ai.response.model
+    on_span: inference
+    type: string (Recommended)
+    purpose: >
+      served_model_mismatch fires when its family differs from the requested model's. OpenLIT 1.45.1
+      writes the model the provider names in its reply (gpt-4o-2024-08-06 for a request to gpt-4o),
+      for OpenAI and Anthropic; the Anthropic SDK's own span writes both models too.
+  - name: gen_ai.provider.name
+    on_span: inference
+    type: string
+    purpose: Evidence in served_model_mismatch (gen_ai.system when it is empty).
+  - name: gen_ai.agent.name
+    on_span: invoke_agent
+    type: string
+    purpose: >
+      The agent in delegation_loop (gen_ai.agent.id when no name is written). OpenLIT 1.45.1 writes
+      it on each agent run's invoke_agent span and on the "invoke_agent <target>" span of a handoff.
+
+# ============================================================
+# OTEL-G: step_ceiling, unknown_tool_requested, malformed_tool_arguments, oversized_tool_arguments
+# ============================================================
+# Standard OpenTelemetry GenAI names read as they are, plus two of OpenLIT's own; no trustabl.*
+# name is added. What OpenLIT 1.45.1 writes was checked on real spans (tests/e2e).
+otel_g_names:
+  - name: gen_ai.output.messages
+    on_span: inference
+    type: string (JSON array of messages with parts; Opt-In, written only with content capture)
+    purpose: >
+      The model's reply. unknown_tool_requested reads the names of its tool_call parts;
+      malformed_tool_arguments and oversized_tool_arguments read their arguments; step_ceiling reads
+      whether the last reply asked for tools. OpenLIT 1.45.1 keeps arguments it cannot parse as
+      {"raw": "<text>"}, and on the Responses API path keeps only the reply's last function_call.
+  - name: gen_ai.tool.definitions
+    on_span: invoke_agent, inference
+    type: string (JSON array; Opt-In)
+    purpose: >
+      The tools offered, in unknown_tool_requested. OpenLIT 1.45.1 writes it, names only and at most
+      20, on the agent's invoke_agent span with content capture on; for a raw OpenAI call it goes in a
+      log event, not on the span. Other instrumentations write it on the inference span.
+  - name: gen_ai.agent.handoffs
+    on_span: invoke_agent
+    type: string (JSON array of agent names; OpenLIT's own, at most 20)
+    purpose: Handoff targets, offered as tools in unknown_tool_requested (transfer_to_<name> in the OpenAI Agents SDK).
+  - name: gen_ai.tool.name
+    on_span: inference
+    type: string (OpenLIT's own use on an inference span, the requested tool names joined with a comma)
+    purpose: The requested names in unknown_tool_requested when gen_ai.output.messages is not written.
+  - name: error.type
+    on_span: any
+    type: string
+    purpose: >
+      step_ceiling reads a step-limit error ("Max turns exceeded", GraphRecursionError);
+      unknown_tool_requested reads "Tool not found". The OpenAI Agents SDK writes both, with or
+      without content capture.
+  - name: gen_ai.response.finish_reasons
+    on_span: inference
+    type: string[] (arrives as JSON text)
+    purpose: >
+      step_ceiling: whether the last call asked for tools (tool_calls, tool_use, tool_call,
+      function_call). OpenLIT 1.45.1 writes "completed" for every Responses API reply. Evidence in
+      malformed_tool_arguments (length: the reply was cut off mid-call).

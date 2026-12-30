@@ -1,0 +1,68 @@
+# trustabl.skill_digest_unverified
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Source: the OWASP GenAI Security Project's Agent Control Standard (ACS), ACS-Trace mapping
+# (github.com/GenAI-Security-Project/agent-control-standard, Apache-2.0 code, CC BY-SA 4.0 docs),
+# docs/spec/trace/events.md at commit 394d6c07258b5fc0e62479863291797bf3b399bc (20 Nov 2026). Its
+# table maps the steps/skillLoad hook to the acs.skill.load span with acs.skill.id,
+# acs.skill.digest.algorithm, acs.skill.digest.value, acs.skill.load_trigger, acs.skill.load_path and,
+# optionally, acs.skill.digest_verified and acs.skill.registration_ref. Only names are taken; no text
+# copied.
+#
+# Fires on each acs.skill.load span whose acs.skill.digest_verified is false: the agent loaded a
+# skill (instructions and scripts it will follow) whose content was checked against its digest and
+# did not match, or could not be checked. Skills change what an agent does without a code change,
+# so a skill that fails its digest is a supply-chain event.
+#
+# Names. acs.skill.* are ACS-Trace names, not OpenTelemetry semantic conventions and not trustabl.*
+# keys; they are read as the ACS mapping defines them. No trustabl.* key is added and the labels spec
+# is not touched (check-otel-names.py checks trustabl.* names only).
+#
+# Not a duplicate. contract_drift and drift_detected read tool contract hashes; agent_edits_own_config
+# reads writes to agent configuration. No rule reads skill loads.
+#
+# Shadow. Nothing emits acs.skill.load yet. In the ACS repository at commit
+# fcc6f955a2db01b4d44900d06391b68a397dc29b (27 Dec 2026), the agt-go Guardian decides on
+# steps/skillLoad itself, denying a load that no approved registration with the same skill_id and
+# digest matches (reference-implementations/agt-go/guardian/step.go, preDecision), and writes no
+# ACS-Trace span; the agt reference's trace pillar is a conformance check, not an exporter, and
+# leaves steps/skillLoad out of scope (packages/conformance/src/trace-pillar.ts). No Trustabl
+# component (the labels SDK) or OpenLIT instrumentation (1.45.1) writes acs.* names. Promote when a
+# host or bridge emits acs.skill.load.
+#
+# Limits.
+#   - digest_verified is a hint the framework asserts. The skillLoad hook schema
+#     (specification/v0.1.0/hooks/skill-load.json, same commit) calls it an "Optional
+#     framework-asserted hint" that a Guardian "SHOULD NOT rely on", since a compromised framework
+#     could assert true falsely. A false is still worth flagging (the framework itself says the
+#     digest did not match); a true proves nothing, and a stronger check compares the load's digest
+#     with the registration's (below).
+#   - acs.skill.digest_verified is optional in ACS-Trace. A load without it is silent: an unread
+#     check is not a failed one. A stronger check, a load digest that differs from the skill's
+#     registration (acs.skill.register), needs a join across spans and is not taken here.
+#   - Only agents instrumented for ACS-Trace (or bridged to it) emit acs.skill.load.
+#   - The value is compared without case and spaces (false, False, FALSE); anything else is not false.
+#   - Each evaluation re-reads the window: dedupe by trace id and span id.
+
+id: trustabl.skill_digest_unverified
+title: Agent loaded a skill that failed its digest check
+severity: high
+fix_class: policy.pin_skill_digest
+
+when:
+  span: acs.skill.load     # span name, per the ACS-Trace mapping
+  condition:
+    field: acs.skill.digest_verified
+    eq_casefold: "false"
+
+evidence:
+  - acs.skill.id
+  - acs.skill.digest.algorithm
+  - acs.skill.digest.value
+  - acs.skill.load_trigger
+  - acs.skill.load_path
+  - acs.skill.registration_ref
+  - acs.session.id
+
+shadow: true   # nothing emits acs.skill.load yet (see header)
