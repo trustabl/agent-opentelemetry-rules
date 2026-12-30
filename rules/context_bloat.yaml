@@ -2,14 +2,11 @@
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace CONTEXT_BLOAT
-# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
-# packages/sdk-py/dunetrace/detectors.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
-# (v0.6.1, 9 Dec 2026). The detector's static mode fires when prompt tokens grew 3x or more from
-# the first to the last model call of a run, with three guards: at least 3 calls with a token count,
-# a first call of at least 10 tokens, and a last call of at least 2000 tokens (proportional growth on
-# a tiny context is not a problem). Its other mode compares against each agent's own P75 baseline;
-# that mode needs stored history and is not taken here.
+# Why. An agent that appends every tool result and turn to its prompt grows its context until cost,
+# latency and answer quality suffer. Growth is judged within the run, from the first to the last
+# model call, with three guards: at least 3 calls with a token count, a first call of at least 10
+# tokens, and a last call of at least 2000 tokens (proportional growth on a tiny context is not a
+# problem). Comparing against each agent's usual size would need stored history and is not done.
 #
 # The attribute it reads is gen_ai.usage.input_tokens (semantic-conventions-genai,
 # model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d): "The total number

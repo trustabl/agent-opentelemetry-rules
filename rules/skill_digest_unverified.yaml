@@ -7,8 +7,8 @@
 # docs/spec/trace/events.md at commit 394d6c07258b5fc0e62479863291797bf3b399bc (20 Nov 2026). Its
 # table maps the steps/skillLoad hook to the acs.skill.load span with acs.skill.id,
 # acs.skill.digest.algorithm, acs.skill.digest.value, acs.skill.load_trigger, acs.skill.load_path and,
-# optionally, acs.skill.digest_verified and acs.skill.registration_ref. Idea also in InterLock's
-# skill_digest_guard (github.com/SourceShift/InterLock). Only names are taken; no text copied.
+# optionally, acs.skill.digest_verified and acs.skill.registration_ref. Only names are taken; no text
+# copied.
 #
 # Fires on each acs.skill.load span whose acs.skill.digest_verified is false: the agent loaded a
 # skill (instructions and scripts it will follow) whose content was checked against its digest and

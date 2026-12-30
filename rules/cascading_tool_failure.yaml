@@ -2,13 +2,10 @@
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace CASCADING_TOOL_FAILURE
-# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
-# packages/sdk-py/dunetrace/detectors.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
-# (v0.6.1, 9 Dec 2026). The detector looks at the run's tool calls from the last one backwards and
-# fires when the calls since the last success are 3 or more failures across at least 2 distinct
-# tools: every tool the agent switches to is broken, usually because of a shared upstream dependency
-# (database, API gateway, network). It is not retry_storm (one tool) or thrashing (alternation).
+# Why. When every tool an agent switches to fails, the cause is usually a shared upstream
+# dependency (database, API gateway, network), not the agent. The calls since the last success are
+# read from the end of the run: 3 or more failures across at least 2 distinct tools. It is not
+# retry_storm (one tool) or thrashing (alternation).
 #
 # Fires per agent in a run (trace) whose execute_tool spans, ordered by start time, END in a streak
 # of at least min_failures failed calls (error.type set) spanning at least min_distinct_tools tool
@@ -16,11 +13,8 @@
 #
 # Per agent, not per trace. Three sub-agents that each had one failed call are three agents with one
 # failure each, not a cascade, and a sub-agent whose own calls all failed fires even if its
-# orchestrator's next call succeeded. Dunetrace judges a run, and its OTLP ingest makes the trace the
-# run and service.name the agent (services/ingest/ingest_svc/otel.py at commit
-# a8c88286f895dce202ec77828f715b81327b6a58, 24 Dec 2026), so it does not split sub-agents; tracesig
-# counts per session with an optional group_by field (docs/rule-spec.md, frequency). Taken per
-# agent here because a fan-out orchestrator is where the per-trace reading misfires: in a real
+# orchestrator's next call succeeded. A fan-out orchestrator is where a per-trace reading misfires:
+# in a real
 # OpenLIT run (tests/e2e, ag_fanout) three sub-agents started in parallel, each failed once, and
 # the per-trace streak read three failures across three tools.
 #
