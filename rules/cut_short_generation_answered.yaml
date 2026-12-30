@@ -50,9 +50,7 @@
 #     MAX_TOKENS (Gemini, Cohere), model_length (Mistral, full context window), max_output_tokens
 #     (OpenAI Responses API). Instrumentations pass the provider's word through: OpenLIT 1.45.1's
 #     Anthropic instrumentation writes max_tokens. Without these the rule could not fire for an
-#     Anthropic or Gemini agent (Dunetrace, github.com/dunetrace/dunetrace, docs/detectors.md
-#     footnote 7 at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2: "Every provider's spelling
-#     counts"). Providers' own words for a filtered or refused generation (Gemini SAFETY or
+#     Anthropic or Gemini agent: every provider's spelling counts. Providers' own words for a filtered or refused generation (Gemini SAFETY or
 #     RECITATION, Anthropic refusal, Bedrock guardrail_intervened) are not listed yet; add them to
 #     cut_short_reasons to judge them.
 #   - The root is the span with no parent. A trace whose root invoke_agent has a parent in another
