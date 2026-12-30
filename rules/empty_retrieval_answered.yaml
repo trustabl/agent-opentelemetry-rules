@@ -4,8 +4,8 @@
 # never loaded, parsed, or evaluated by the `trustabl` binary. See
 # ../rule-ir-schema.yaml for the shape.
 #
-# Source (idea only, no code or rule text copied): Dunetrace RAG_EMPTY_RETRIEVAL (github.com/dunetrace/dunetrace, Apache-2.0):
-# retrieval returned nothing, yet the agent answered anyway.
+# Why: retrieval returned nothing, yet the agent answered anyway, so the answer cannot rest on the
+# retrieved material.
 #
 # Needs: trustabl.retrieval.result_count (retrieval span, new label),
 # trustabl.run_id on the retrieval span, trustabl.exit_reason. Fires when the

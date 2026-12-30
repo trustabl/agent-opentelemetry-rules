@@ -3,9 +3,8 @@
 # One of Trustabl's P1 runtime rules, SHADOW: nothing emits the data yet.
 # DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only): TraceSig APG-002 (github.com/howardhsieh/tracesig, Apache-2.0):
-# untrusted content reaches a state-changing or outbound tool. Invariant Labs'
-# guardrails express similar flows.
+# Why: untrusted content reaches a state-changing or outbound tool, the path an
+# injected instruction takes to cause harm.
 #
 # Needs, none emitted yet:
 #   trustabl.tool.output_trust  enum [trusted, untrusted], on execute_tool.

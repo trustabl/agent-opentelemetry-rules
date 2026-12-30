@@ -11,11 +11,9 @@
 # 2026), §5.5.
 #
 # Revision (2026-12-10): the window slides over the whole run. It used to be the run's last 5
-# calls only, which missed every loop the agent later broke out of. Source for the change: Dunetrace
-# v0.6.1, docs/detectors.md, commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2: "The whole run is
-# scanned, latest window first. ... Looking only at the last 5 (or 6) tool calls missed every loop
-# the agent later broke out of: eight identical searches followed by five other calls read as a
-# clean run. The signal's `step_index` is the last call of the latest qualifying window."
+# calls only, which missed every loop the agent later broke out of: eight identical searches
+# followed by five other calls read as a clean run. The whole run is now scanned, latest window
+# first, and the finding's step_index is the last call of the latest qualifying window.
 # What a loop is has not changed: 3 or more calls with the same trustabl.tool.input_fp inside 5
 # consecutive calls, calls whose side effect is pure are not counted. Calls are ordered by
 # trustabl.step_index; a run shorter than 5 calls is one window. The rule reports the step_index

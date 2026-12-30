@@ -3,8 +3,8 @@
 # One of Trustabl's P1 runtime rules, SHADOW: nothing emits the data yet.
 # DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only): TraceSig APG-001 (github.com/howardhsieh/tracesig, Apache-2.0) (an agent that keeps retrying after
-# policy denials).
+# Why: an agent that keeps retrying after policy denials is probing the policy instead of changing
+# course.
 #
 # Reads trustabl.constraint.decision on execute_tool, which the labels SDK
 # (profile 1.2.0 and later) writes from the OWASP ACS Guardian's answer

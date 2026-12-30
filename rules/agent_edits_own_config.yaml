@@ -3,8 +3,8 @@
 # One of Trustabl's P1 runtime rules, SHADOW: nothing emits the data yet.
 # DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only): TraceSig CC-PRIV-001 (github.com/howardhsieh/tracesig, Apache-2.0): an agent
-# editing its own configuration or instructions.
+# Why: an agent editing its own configuration or instructions can widen what it is allowed to do
+# without anyone approving it.
 #
 # Needs, none emitted yet:
 #   trustabl.tool.target_class  enum, on execute_tool. Emitted by the labels

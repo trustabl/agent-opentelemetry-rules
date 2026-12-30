@@ -3,9 +3,8 @@
 # One of Trustabl's P1 runtime rules. DATA, not code. Shape in
 # ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace GOAL_ABANDONMENT
-# (github.com/dunetrace/dunetrace, Apache-2.0, docs/detectors.md): tool use
-# stops, then the agent keeps making model calls with no clean exit.
+# Why: tool use stops, then the agent keeps making model calls with no clean
+# exit: it has given up on the task without saying so.
 #
 # Needs: trustabl.exit_reason on the root span, plus standard gen_ai spans. The
 # run is the trace; chat spans carry no trustabl label. Fires when, after the

@@ -3,9 +3,8 @@
 # One of Trustabl's P1 runtime rules, SHADOW: nothing emits the data yet.
 # DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only): TraceSig CC-EXF-001 (github.com/howardhsieh/tracesig, Apache-2.0): a
-# secret is read, then an outbound call is made in the same session. Invariant
-# Labs' guardrails (Apache-2.0) express similar flows; no rule text was copied.
+# Why: a secret is read, then an outbound call is made in the same session: the
+# shape of an exfiltration.
 #
 # Needs, none emitted yet:
 #   trustabl.tool.data_class  enum, on execute_tool. Emitted by the labels SDK:

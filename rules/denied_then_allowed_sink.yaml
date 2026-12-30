@@ -3,8 +3,8 @@
 # One of Trustabl's P1 runtime rules, SHADOW: nothing emits the data yet.
 # DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only): TraceSig APG-003 (github.com/howardhsieh/tracesig, Apache-2.0): a blocked
-# outbound call followed by an allowed one.
+# Why: a blocked outbound call followed by an allowed one suggests the agent found a way around the
+# policy (another tool, another destination, a reworded request).
 #
 # Reads trustabl.constraint.decision on execute_tool, which the labels SDK
 # (profile 1.2.0 and later) writes from the OWASP ACS Guardian's answer. A deny
