@@ -474,6 +474,41 @@ OpenTelemetry names and two of OpenLIT's own; none uses a `trustabl.*` key.
   input, hex digests, long finished runs, runs still going, other errors), the providers' and
   frameworks' spellings, and content capture off; parameter variants; both analyzers.
 
+## OTEL-H queries (handoffs, destructive commands, credential requests, repeated writes, large results)
+
+Five queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+`tool_result_requests_credentials` and `oversized_tool_result` are shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `handoff_failed` | [`handoff_failed.sql`](handoff_failed.sql) | no |
+| `destructive_command_in_tool_call` | [`destructive_command_in_tool_call.sql`](destructive_command_in_tool_call.sql) | no |
+| `tool_result_requests_credentials` | [`tool_result_requests_credentials.sql`](tool_result_requests_credentials.sql) | yes |
+| `side_effect_repeated_after_success` | [`side_effect_repeated_after_success.sql`](side_effect_repeated_after_success.sql) | no |
+| `oversized_tool_result` | [`oversized_tool_result.sql`](oversized_tool_result.sql) | yes |
+
+- `handoff_failed` finds OpenLIT's handoff spans (`invoke_agent` with `gen_ai.agent.source` and no
+  `gen_ai.agent.id`) and handoff tool spans (`handoff_tool_pattern`). For each handoff it takes the
+  first agent run named the target that starts at or after it (`LEFT JOIN` on trace and name, then
+  `argMinIf` on start time) and counts that run's inference calls with output (status not ERROR,
+  output tokens not 0, a text or tool_call part when messages are written). One row per handoff,
+  with its reasons.
+- `destructive_command_in_tool_call` reads the model's tool calls (`ARRAY JOIN` over the reply's
+  tool_call parts) and execute_tool arguments (`UNION ALL`), matches `command_pattern` with
+  `extract`, and takes the larger of the two counts per agent.
+- `tool_result_requests_credentials` matches `request_pattern` in each result with `extractAll` and
+  drops a match whose clause (text since the last `.` `!` `?` `;` `:` within 40 characters) holds a
+  negation.
+- `side_effect_repeated_after_success` groups labelled write calls by run (`trustabl.run_id`, else
+  the trace), tool and input fingerprint (or arguments), sorts each group by start time and counts
+  calls after the first success (`arrayFirstIndex`).
+- `oversized_tool_result` compares `length(gen_ai.tool.call.result)` with `max_result_bytes`.
+- All five drop a span stored twice (`LIMIT 1 BY TraceId, SpanId`); the tool-span rules skip an
+  execute_tool span inside another. ClickHouse 24.4: `splitByRegexp`, `extractAll`, `ARRAY JOIN`,
+  `arrayFirstIndex`, `argMinIf`; the e2e run used 24.4.1.
+- Test: `python3 translations/openlit/tests/run_otel_batch_h_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
+
 ## OTL-124 queries (agent output display)
 
 Two queries, one SQL file each, from Research Randy SCOPE-073 (OTL-124). Rule files are in
