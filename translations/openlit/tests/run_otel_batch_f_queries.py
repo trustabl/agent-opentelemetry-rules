@@ -192,7 +192,7 @@ def handoffs(t, names, ago=90):
 
 TB = ["triage", "billing"]
 nested("dl_nested5", TB * 2 + ["triage"])                 # fires: 4 delegations, 3 back
-nested("dl_nested4", TB * 2)                              # silent: 2 back (Dunetrace's 4 runs)
+nested("dl_nested4", TB * 2)                              # silent: 4 runs, 1 repeated
 handoffs("dl_handoff6", TB * 3)                           # fires: 5 handoffs, 4 back
 handoffs("dl_handoff2", TB)                               # silent: one handoff
 nested("dl_three", ["a", "b", "c", "a", "b", "c"])        # fires: a three-agent cycle, 2 repeated
