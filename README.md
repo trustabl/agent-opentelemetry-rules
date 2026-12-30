@@ -661,10 +661,9 @@ live OpenLIT or a real SDK trace.
 
 ## OTEL-D: model response rules
 
-Two rules from Dunetrace's `LLM_TRUNCATION_LOOP` and `EMPTY_LLM_RESPONSE` detectors (v0.6.1, idea
-only, no code or rule text copied). Both read only standard OpenTelemetry names
+Two rules on model responses. Both read only standard OpenTelemetry names
 (`gen_ai.response.finish_reasons`, `gen_ai.usage.output_tokens`); no `trustabl.*` key was added and
-the labels spec was not touched. Sources, quotes and limits are in each rule header.
+the labels spec was not touched. Reasons and limits are in each rule header.
 
 | Rule | Severity | Fix class | Shadow |
 |---|---|---|---|
@@ -680,8 +679,8 @@ the labels spec was not touched. Sources, quotes and limits are in each rule hea
   without usage are silent.
 
 Finish reasons are compared without case and surrounding spaces, so each provider's spelling counts
-(Dunetrace's footnote: comparing against OpenAI's strings alone left these detectors unable to fire
-for Anthropic agents). That comparison is the new IR form `contains_any_casefold`; it and the
+(comparing against OpenAI's strings alone would leave these rules unable to fire for Anthropic
+agents). That comparison is the new IR form `contains_any_casefold`; it and the
 general `count_where` and numeric `eq` forms are documented in `rule-ir-schema.yaml` under
 `otel_d_additions`. `cut_short_generation_answered` keeps its exact `contains_any`, so it still does
 not read `max_tokens`; changing that is left for a separate change. The OpenLIT queries were run in
@@ -691,26 +690,26 @@ ingest (see OTEL-E).
 
 ## OTEL-E: run-shape, credential and skill rules
 
-Five rules, each from one source (idea only, no code or rule text copied; sources, quotes and limits
-in each header). None adds a `trustabl.*` key or touches the labels spec. Four are active;
+Five rules; reasons and limits are in each header. None adds a `trustabl.*` key or touches the
+labels spec. Four are active;
 `skill_digest_unverified` is shadow until something emits `acs.skill.load`.
 
-| Rule | Severity | Fix class | Source | Reads | Shadow |
-|---|---|---|---|---|---|
-| [`context_bloat`](rules/context_bloat.yaml) | medium | `agent.prune_context` | Dunetrace `CONTEXT_BLOAT` (static mode) | `gen_ai.usage.input_tokens` | no |
-| [`cascading_tool_failure`](rules/cascading_tool_failure.yaml) | high | `agent.handle_tool_errors` | Dunetrace `CASCADING_TOOL_FAILURE` | `error.type`, `gen_ai.tool.name` | no |
-| [`early_tool_failure`](rules/early_tool_failure.yaml) | medium | `agent.fix_setup` | Dunetrace `FIRST_STEP_FAILURE` (tool trigger) | `error.type` | no |
-| [`repeated_credential_reads`](rules/repeated_credential_reads.yaml) | medium | `policy.restrict_credential_access` | tracesig TS-ANO-004 | `trustabl.constraint.data_class` | no |
-| [`skill_digest_unverified`](rules/skill_digest_unverified.yaml) | high | `policy.pin_skill_digest` | OWASP ACS-Trace `acs.skill.load` | `acs.skill.digest_verified` | yes |
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`context_bloat`](rules/context_bloat.yaml) | medium | `agent.prune_context` | `gen_ai.usage.input_tokens` | no |
+| [`cascading_tool_failure`](rules/cascading_tool_failure.yaml) | high | `agent.handle_tool_errors` | `error.type`, `gen_ai.tool.name` | no |
+| [`early_tool_failure`](rules/early_tool_failure.yaml) | medium | `agent.fix_setup` | `error.type` | no |
+| [`repeated_credential_reads`](rules/repeated_credential_reads.yaml) | medium | `policy.restrict_credential_access` | `trustabl.constraint.data_class` | no |
+| [`skill_digest_unverified`](rules/skill_digest_unverified.yaml) | high | `policy.pin_skill_digest` | `acs.skill.digest_verified` (OWASP ACS-Trace `acs.skill.load`) | yes |
 
 - `context_bloat`: one agent's input tokens grew at least 3x from its first to its last model call,
-  with at least 3 calls, a first call of 10+ tokens and a last of 2000+. Dunetrace's baseline mode
-  needs stored history and is not taken.
+  with at least 3 calls, a first call of 10+ tokens and a last of 2000+. A per-agent baseline would
+  need stored history and is not used.
 - `cascading_tool_failure`: one agent's tool calls end in 3+ failures across 2+ tools. Only the
   trailing streak counts, so an agent that recovered is silent. Judged per agent: three sub-agents
-  that each failed once do not fire (Dunetrace judges the whole run).
-- `early_tool_failure`: one of a finished run's first 2 tool calls failed (setup faults). Dunetrace's
-  empty-response trigger is `empty_model_response`'s.
+  that each failed once do not fire.
+- `early_tool_failure`: one of a finished run's first 2 tool calls failed (setup faults). An empty
+  early response is `empty_model_response`'s.
 - `repeated_credential_reads`: 3+ tool calls in a run whose Guard data class includes `credentials`.
   It reads the spec's `trustabl.constraint.data_class`, not the proposed `trustabl.tool.data_class`,
   so it is active wherever the ACS Guardian classifies calls.
@@ -738,27 +737,27 @@ against production traffic.
 
 Three rules reading only standard OpenTelemetry names (no `trustabl.*` key; the labels spec is not
 touched). Two are active; `tool_thrashing` is shadow (recorded, not alerted) until its
-false-positive rate is known. Sources, quotes and limits are in each rule header.
+false-positive rate is known. Reasons and limits are in each rule header.
 
-| Rule | Severity | Fix class | Source | Reads | Shadow |
-|---|---|---|---|---|---|
-| [`served_model_mismatch`](rules/served_model_mismatch.yaml) | medium | `provider.pin_model` | Dunetrace `MODEL_FALLBACK_DRIFT` (idea) | `gen_ai.request.model`, `gen_ai.response.model` | no |
-| [`tool_thrashing`](rules/tool_thrashing.yaml) | medium | `agent.cap_steps` | Dunetrace `TOOL_THRASHING`, LoopBuster, agent-guard | `gen_ai.tool.name` | yes |
-| [`delegation_loop`](rules/delegation_loop.yaml) | high | `agent.cap_delegation_depth` | Dunetrace `DELEGATION_LOOP` | `gen_ai.agent.name`, `gen_ai.agent.id` | no |
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`served_model_mismatch`](rules/served_model_mismatch.yaml) | medium | `provider.pin_model` | `gen_ai.request.model`, `gen_ai.response.model` | no |
+| [`tool_thrashing`](rules/tool_thrashing.yaml) | medium | `agent.cap_steps` | `gen_ai.tool.name` | yes |
+| [`delegation_loop`](rules/delegation_loop.yaml) | high | `agent.cap_delegation_depth` | `gen_ai.agent.name`, `gen_ai.agent.id` | no |
 
 - `served_model_mismatch`: a call answered by a different model than the one requested, after both
   names are reduced to a model family so dated snapshots match (`gpt-4o` / `gpt-4o-2024-08-06`,
   and Anthropic's `claude-opus-4-0` / `claude-opus-4-20250514`). Documented aliases no rule can
   reduce are in `aliases` by default (`gpt-4-turbo-preview` / `gpt-4-0125-preview`); Azure
-  deployment names are added there. Catches router fallbacks and substitutions. Dunetrace's mid-run
-  downgrade, where the app itself asks for a cheaper model, needs a model ranking and is not taken.
+  deployment names are added there. Catches router fallbacks and substitutions. A mid-run downgrade
+  the app makes itself, asking for a cheaper model, would need a model ranking and is not covered.
 - `tool_thrashing` (shadow): one agent's tool calls contain a cycle of 2 to 4 tool names, at least
-  two distinct, repeated 3 times back to back (a two-tool ping-pong over 6 calls, as in Dunetrace).
+  two distinct, repeated 3 times back to back (a two-tool ping-pong over 6 calls).
   Tool names only, so ordinary work trips it too (a coding agent reading and editing three
   different files); comparing `trustabl.tool.input_fp` as well is the path to making it active.
 - `delegation_loop`: control goes round the same path more than once: an agent hands control to the
   same agent again after it came back from downstream, 2 or more times in a run (a two-agent
-  ping-pong over five agent runs, Dunetrace's boundary). A hub routing to different agents once
+  ping-pong over five agent runs; four stay silent). A hub routing to different agents once
   each, and an orchestrator calling the same worker again, are silent. Reads handoffs and agents
   run as tools as OpenLIT records them. Agents are told apart by name, because OpenLIT writes a new
   `gen_ai.agent.id` for every agent run.
