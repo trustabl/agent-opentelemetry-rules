@@ -1,0 +1,104 @@
+# trustabl.step_ceiling
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. Agent frameworks cap the number of steps a run may take (the OpenAI Agents SDK's max_turns,
+# LangGraph's recursion_limit, LangChain's max_iterations, CrewAI's max_iter). A run that reaches
+# the cap did not finish its task: it was stopped, usually in the middle of a tool loop. Either the
+# agent was looping, or the cap is too low for the task. Both need a look, and neither shows up as an
+# ordinary tool error.
+#
+# Source (idea only, no text copied): MAST failure mode FM-1.5 "Unaware of termination
+# conditions" (Cemri et al., arXiv 2503.13657 v3): an agent that does not recognise when its work
+# should end keeps going until something else stops it. The limits are the frameworks' own: the
+# OpenAI Agents SDK raises MaxTurnsExceeded when a run would pass max_turns (default 10; "Running
+# agents", openai.github.io/openai-agents-python/running_agents), and LangGraph raises
+# GraphRecursionError when a graph reaches recursion_limit (default 25) without a stop condition;
+# its docs name a loop as the usual cause and a graph that needs more steps as the other
+# (docs.langchain.com/oss/python/langgraph/GRAPH_RECURSION_LIMIT).
+#
+# Fires per agent run (trace and agent) that was stopped by a step limit:
+#   (a) a span of the run carries an error naming a step limit: error.type or the span status
+#       message matches ceiling_error_pattern ("Max turns exceeded", GraphRecursionError "Recursion
+#       limit of 25 reached", "iteration limit", "Reached max steps", "Maximum iterations reached");
+#       or
+#   (b) the run has finished, made at least min_model_calls inference calls, and its last inference
+#       call asked for tools (a finish reason in tool_call_reasons, or a tool_call part in its
+#       gen_ai.output.messages): the loop was cut off with work pending, by a limit that recorded no
+#       error (LangChain's AgentExecutor returns "Agent stopped due to iteration limit" as an
+#       answer, not an error).
+# On real OpenLIT 1.45.1 data, an OpenAI Agents SDK run over max_turns writes error.type and status
+# "Max turns exceeded" on the agent's invoke_agent span, with Chat Completions and with the Responses
+# API. The last chat span's finish reason is tool_calls on Chat Completions but "completed" on the
+# Responses API (OpenLIT writes the response status), so (b) also reads the reply's tool_call parts.
+#
+# Names. error.type, gen_ai.response.finish_reasons and gen_ai.output.messages are standard
+# OpenTelemetry names; the status message is the span's own status. No trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. tool_loop, tool_thrashing and no_progress find the loop itself, while it runs;
+# this rule finds that the framework's limit ended the run, loop or not. premature_termination and
+# goal_abandonment read a run that stopped using its tools on its own; here the framework stopped it.
+#
+# Limits.
+#   - (a) knows the frameworks' wording through ceiling_error_pattern; a framework that words its
+#     limit differently is caught only by (b). Extend the pattern for it.
+#   - (b) needs the run's root span inside the lookback (the run has ended) so a run still going is
+#     not judged mid-loop. An agent built to end on a tool call (the OpenAI Agents SDK's
+#     tool_use_behavior StopAtTools) fires (b) when that happens after min_model_calls calls: raise
+#     min_model_calls for it.
+#   - (b) needs no content capture on Chat Completions (finish reasons are always written). On the
+#     Responses API the finish reason is "completed" either way, so with content capture off (b)
+#     cannot tell that the last reply asked for tools and is silent; (a) still reads the error.
+#   - An OpenAI Agents SDK run whose "max_turns" error handler returns a fallback answer raises no
+#     exception, but the SDK marks the agent span "Max turns exceeded" before calling the handler,
+#     so (a) still fires (checked on real OpenLIT data).
+#   - The OpenAI Agents SDK counts turns across handoffs; its error lands on the agent running when
+#     the limit was reached, and that agent's run fires.
+#   - One call counts once. A row that repeats a span already read is dropped, and an inference span
+#     whose parent is also one is skipped (the Anthropic SDK's own chat span inside OpenLIT's).
+#   - Agent: the span's gen_ai.agent.id or its nearest ancestor's; on OpenLIT a group is one agent
+#     run. Each evaluation re-reads the window: dedupe by trace id and agent id.
+
+id: trustabl.step_ceiling
+title: The run was stopped by its step limit before it finished
+severity: high
+fix_class: agent.review_step_limit
+
+params:
+  ceiling_error_pattern:
+    default: >-
+      max(imum)?[ _-]?(number[ _-]of[ _-])?(turns|iterations|steps)[ _-]?(\(\d+\)[ _-]?)?(exceeded|reached)|(reached|exceeded)[ _-](the[ _-])?max(imum)?[ _-](number[ _-]of[ _-])?(turns|iterations|steps)|recursion[ _-]?limit|iteration[ _-]limit|maxturnsexceeded|graphrecursionerror
+    description: RE2 pattern for an error that names a step limit, matched against lower-case text.
+  tool_call_reasons:
+    default: [tool_calls, tool_call, tool_use, function_call]
+    description: Finish reasons that mean the model asked for tools (lower case).
+  min_model_calls:
+    default: 10
+    description: >
+      Inference calls before a loop cut off without an error counts (the OpenAI Agents SDK's
+      default max_turns).
+
+when:
+  span: any
+  window: per_trace_id_and_agent_id
+  condition:
+    step_limit_reached:
+      skip_nested_in_same_span_type: true
+      error_fields: [error.type, status.message]
+      error_pattern: ceiling_error_pattern
+      or_cut_off:
+        requires: root_span_in_window
+        span: inference
+        min_spans: min_model_calls
+        last_field: gen_ai.response.finish_reasons
+        last_in: tool_call_reasons
+        or_last_has_part: {field: gen_ai.output.messages, type: tool_call}
+
+evidence:
+  - error.type
+  - status.message
+  - gen_ai.response.finish_reasons
+  - gen_ai.output.messages
+  - gen_ai.agent.id
+
+shadow: false
