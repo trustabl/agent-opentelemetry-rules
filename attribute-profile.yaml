@@ -1113,3 +1113,47 @@ otel_f_names:
     purpose: >
       The agent in delegation_loop (gen_ai.agent.id when no name is written). OpenLIT 1.45.1 writes
       it on each agent run's invoke_agent span and on the "invoke_agent <target>" span of a handoff.
+
+# ============================================================
+# OTEL-G: step_ceiling, unknown_tool_requested, malformed_tool_arguments, oversized_tool_arguments
+# ============================================================
+# Standard OpenTelemetry GenAI names read as they are, plus two of OpenLIT's own; no trustabl.*
+# name is added. What OpenLIT 1.45.1 writes was checked on real spans (tests/e2e).
+otel_g_names:
+  - name: gen_ai.output.messages
+    on_span: inference
+    type: string (JSON array of messages with parts; Opt-In, written only with content capture)
+    purpose: >
+      The model's reply. unknown_tool_requested reads the names of its tool_call parts;
+      malformed_tool_arguments and oversized_tool_arguments read their arguments; step_ceiling reads
+      whether the last reply asked for tools. OpenLIT 1.45.1 keeps arguments it cannot parse as
+      {"raw": "<text>"}, and on the Responses API path keeps only the reply's last function_call.
+  - name: gen_ai.tool.definitions
+    on_span: invoke_agent, inference
+    type: string (JSON array; Opt-In)
+    purpose: >
+      The tools offered, in unknown_tool_requested. OpenLIT 1.45.1 writes it, names only and at most
+      20, on the agent's invoke_agent span with content capture on; for a raw OpenAI call it goes in a
+      log event, not on the span. Other instrumentations write it on the inference span.
+  - name: gen_ai.agent.handoffs
+    on_span: invoke_agent
+    type: string (JSON array of agent names; OpenLIT's own, at most 20)
+    purpose: Handoff targets, offered as tools in unknown_tool_requested (transfer_to_<name> in the OpenAI Agents SDK).
+  - name: gen_ai.tool.name
+    on_span: inference
+    type: string (OpenLIT's own use on an inference span, the requested tool names joined with a comma)
+    purpose: The requested names in unknown_tool_requested when gen_ai.output.messages is not written.
+  - name: error.type
+    on_span: any
+    type: string
+    purpose: >
+      step_ceiling reads a step-limit error ("Max turns exceeded", GraphRecursionError);
+      unknown_tool_requested reads "Tool not found". The OpenAI Agents SDK writes both, with or
+      without content capture.
+  - name: gen_ai.response.finish_reasons
+    on_span: inference
+    type: string[] (arrives as JSON text)
+    purpose: >
+      step_ceiling: whether the last call asked for tools (tool_calls, tool_use, tool_call,
+      function_call). OpenLIT 1.45.1 writes "completed" for every Responses API reply. Evidence in
+      malformed_tool_arguments (length: the reply was cut off mid-call).

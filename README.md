@@ -767,6 +767,41 @@ New IR forms (`fields_differ` with `normalize: model_family`, `repeating_cycle`,
 2.0.4 with both analyzers (`translations/openlit/tests/run_otel_batch_f_queries.py`), with mutation
 checks, and end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
 
+## OTEL-G: step ceiling, unknown tool, malformed and oversized tool arguments
+
+Four rules reading only standard OpenTelemetry names, plus two of OpenLIT's own
+(`gen_ai.agent.handoffs`, and `gen_ai.tool.name` on an inference span); no `trustabl.*` key, and the
+labels spec is not touched. Three are active; `oversized_tool_arguments` is shadow until the
+argument sizes in real use are known. Reasons and limits are in each rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`step_ceiling`](rules/step_ceiling.yaml) | high | `agent.review_step_limit` | `error.type`, status message, `gen_ai.response.finish_reasons`, `gen_ai.output.messages` | no |
+| [`unknown_tool_requested`](rules/unknown_tool_requested.yaml) | high | `agent.align_tool_list` | `gen_ai.output.messages`, `gen_ai.tool.definitions`, `gen_ai.agent.handoffs`, `error.type`, status message | no |
+| [`malformed_tool_arguments`](rules/malformed_tool_arguments.yaml) | medium | `agent.validate_tool_arguments` | `gen_ai.output.messages` | no |
+| [`oversized_tool_arguments`](rules/oversized_tool_arguments.yaml) | low | `tool.pass_by_reference` | `gen_ai.output.messages` | yes |
+
+- `step_ceiling`: an agent run stopped by its framework's step limit. Either a span carries an error
+  naming the limit (the OpenAI Agents SDK's "Max turns exceeded", LangGraph's recursion limit,
+  "iteration limit", "max steps"), or a finished run of 10 or more model calls ended on a reply that
+  still asked for tools (a limit that records no error). A long run that finished, and a run still
+  going, are silent.
+- `unknown_tool_requested`: the model asked for a tool the agent was not offered: its name is not in
+  the agent's tool definitions or handoffs, or the framework marked the turn "Tool not found" (which
+  needs no content capture). Handoff tools (`transfer_to_<agent>`) count as offered; a list of 20 or
+  more is not judged, since OpenLIT writes at most 20.
+- `malformed_tool_arguments`: the model wrote tool arguments that are not a JSON object, read from
+  its reply (OpenLIT keeps text it cannot parse as `{"raw": ...}`), not from tool spans, where
+  frameworks write arguments in their own formats.
+- `oversized_tool_arguments` (shadow): tool arguments of 16 KiB or more, or holding a base64 run of
+  1,024 characters or more. A `write_file` or upload tool does this by design; tune the limits per app.
+
+The three rules that read the model's reply need OpenLIT's content capture (on by default) and are
+silent without it. New IR forms (`tool_call_arguments`, `tool_not_offered`, `step_limit_reached`) are
+in `rule-ir-schema.yaml` under `otel_g_additions`. Tested in chdb 4.5.1 and 2.0.4 with both analyzers
+(`translations/openlit/tests/run_otel_batch_g_queries.py`), with mutation checks, and end to end
+through OpenLIT's own ingest, on Chat Completions and the Responses API (`translations/openlit/tests/e2e/`).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation
