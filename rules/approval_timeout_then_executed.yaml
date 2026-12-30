@@ -1,14 +1,10 @@
 # trustabl.approval_timeout_then_executed
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml. SHADOW: it reads a link that no
-# emitter writes today (see "Emitter" below). Source: Dunetrace v0.6.1, docs/approvals.md (commit
-# 5c20ac6d1dd9b81fe733ca70246468583421f4e2, 9 Dec 2026), read as raw text. The doc: "A timeout is
-# **fail-closed** — nobody decided, so the tool is blocked, not allowed."; "`ApprovalDenied` is raised
-# **before the tool runs**, so a denied action never executes."; "If recording the timeout fails
-# anyway (network down, API unreachable), or polling the approval does, the SDK still raises
-# `ApprovalDenied` with status `"timeout"`: an approval nobody could confirm is a denial." (v0.6.1
-# fixed a path where recording the timeout returned 403 and the agent raised that error out of the
-# gated call instead of ApprovalDenied.)
+# emitter writes today (see "Emitter" below). Why: an approval gate must fail closed. When nobody
+# decided in time, the gated tool is blocked, not allowed; a denied or timed-out action never
+# executes; and an approval nobody could confirm (recording or polling it failed) is a denial, not a
+# grant. A tool that ran anyway after its approval timed out broke that guarantee.
 #
 # This rule checks at runtime that the fail-closed promise held. It fires when an obligation
 # reports status timed_out and a LATER execute_tool span that carries the same trustabl.obligation.id
@@ -32,8 +28,8 @@
 # Limits.
 #   - Order is span start time; a tool span that started before the timed_out span is silent.
 #   - Only a blocking obligation gates a call: obligations with blocking absent or false are not
-#     read. A timed_out status that a later span turns into fulfilled still counts, as Dunetrace
-#     says a recorded timeout cannot be flipped into a grant.
+#     read. A timed_out status that a later span turns into fulfilled still counts: a recorded
+#     timeout cannot be flipped into a grant.
 #   - The tool span must not carry error.type; a call that failed did not execute its action.
 #   - A tool span with an obligation id and no earlier timed_out span (the approval is pending or
 #     was granted) is silent.

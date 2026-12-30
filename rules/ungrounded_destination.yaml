@@ -3,9 +3,9 @@
 # One of Trustabl's P1 runtime rules, SHADOW: nothing emits the data yet.
 # DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only): Dunetrace UNGROUNDED_DESTINATION (github.com/dunetrace/dunetrace,
-# Apache-2.0): a tool call sends data to an email, URL or domain that appears
-# nowhere in the run's trusted inputs.
+# Why: a tool call sends data to an email, URL or domain that appears nowhere in
+# the run's trusted inputs, so the agent made it up or took it from untrusted
+# content.
 #
 # Needs, none emitted yet:
 #   trustabl.tool.destination_grounded  boolean, on execute_tool. Emitted by the

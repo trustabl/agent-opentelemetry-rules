@@ -644,8 +644,8 @@ spec was not touched. Sources, quotes and limits are in each rule header.
   binds a tool policy or a HITL gate. Needs content capture.
 
 **Revision: `tool_loop` and `no_progress`.** The window slides over the whole run in `step_index`
-order instead of reading only the last 5 (last 3) calls, so a loop the agent later broke out of fires
-(Dunetrace v0.6.1). The thresholds and what counts as a loop are unchanged. The rule reports the
+order instead of reading only the last 5 (last 3) calls, so a loop the agent later broke out of
+fires. The thresholds and what counts as a loop are unchanged. The rule reports the
 `step_index` of the last call of the latest qualifying window. The OpenLIT queries, the Phoenix
 evaluator and the Dunetrace adapter were updated; the Grafana and Datadog packs are time-window
 approximations evaluated continuously, the Langfuse pack is a score config whose condition is a

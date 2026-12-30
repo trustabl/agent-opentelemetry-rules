@@ -4,8 +4,8 @@
 # never loaded, parsed, or evaluated by the `trustabl` binary. See
 # ../rule-ir-schema.yaml for the shape.
 #
-# Source (idea only, no text copied): MAST failure mode FM-3.1 "Premature termination"
-# (Cemri et al., arXiv 2503.13657 v3): ending a task before its objectives are met.
+# Why: ending a task before its objectives are met (MAST failure mode FM-3.1, "Premature
+# termination", Cemri et al., arXiv 2503.13657 v3).
 #
 # Needs: trustabl.expected_tools (root span, new label), trustabl.exit_reason
 # and gen_ai.tool.name. Fires only when the run declared expected tools, used

@@ -4,8 +4,7 @@
 # never loaded, parsed, or evaluated by the `trustabl` binary. See
 # ../rule-ir-schema.yaml for the shape.
 #
-# Source (idea only, no code or rule text copied): Dunetrace TOOL_AVOIDANCE (github.com/dunetrace/dunetrace, Apache-2.0,
-# docs/detectors.md): a final answer given without calling any available tool.
+# Why: a final answer given without calling any of the tools the task needed is likely made up.
 #
 # Needs: trustabl.expected_tools (root span, new label), trustabl.exit_reason
 # and gen_ai.tool.name. Fires when the run declared expected tools, none of

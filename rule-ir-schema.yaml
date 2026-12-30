@@ -435,7 +435,6 @@ otel_b_additions:
       (tool_loop skips side_effect pure and calls without an input fingerprint; no_progress skips
       calls without a marker), a run shorter than N calls is one window. The rule reports the
       step_index of the last call of the latest qualifying window (per input_fp for tool_loop).
-      Source: Dunetrace v0.6.1, docs/detectors.md, commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2.
       The time-window packs (Grafana, Datadog) are evaluated continuously and are not changed.
     example:
       window: any_5_consecutive_tool_calls_in_run

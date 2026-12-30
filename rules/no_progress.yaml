@@ -4,14 +4,12 @@
 # never loaded, parsed, or evaluated by the `trustabl` binary. See
 # ../rule-ir-schema.yaml for the shape.
 #
-# Source (idea only, no code or rule text copied): MAST FM-1.3 "Step repetition" (arXiv 2503.13657 v3) and AgentDiff
-# (github.com/kerrshift/agentdiff, MIT): repeated or redundant steps that do not
-# move the task forward.
+# Why: repeated or redundant steps that do not move the task forward (MAST failure mode FM-1.3,
+# "Step repetition", arXiv 2503.13657 v3).
 #
-# Revision (2026-12-10): the window is every 3 consecutive tool calls of the run, not only its last 3
-# (Dunetrace v0.6.1, docs/detectors.md, commit 5c20ac6d: "The whole run is scanned, latest window
-# first ... The signal's `step_index` is the last call of the latest qualifying window"). What
-# counts is unchanged: 3 consecutive steps with the same marker. The rule reports the step_index of
+# Revision (2026-12-10): the window is every 3 consecutive tool calls of the run, not only its last 3,
+# so a stall the agent later got out of still counts. What counts is unchanged: 3 consecutive steps
+# with the same marker. The rule reports the step_index of
 # the last call of the latest qualifying window.
 #
 # OpenLIT lookback (read this before alerting on it). "The whole run" is the rule's window. The

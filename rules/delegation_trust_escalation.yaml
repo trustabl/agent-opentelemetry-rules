@@ -3,10 +3,8 @@
 # One of Trustabl's P1 runtime rules, SHADOW: nothing emits the data yet.
 # DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only): UNRESOLVED. "Aegis" matched several unrelated projects and none was read
-# (candidate: github.com/Acacian/aegis, delegation chains with non-increasing
-# trust). The logic below stands on the labels alone: a delegated agent holding
-# more authority than its delegator.
+# Why: authority should not grow down a delegation chain. The logic stands on the
+# labels alone: a delegated agent holding more authority than its delegator.
 #
 # Needs, none emitted yet:
 #   trustabl.agent.granted_tools_count  integer, on invoke_agent. Emitted by the
