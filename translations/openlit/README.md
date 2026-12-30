@@ -430,6 +430,50 @@ standard OpenTelemetry names; none uses a `trustabl.*` key. `tool_thrashing` is 
   tree three times, ids without names, one name with a new id per run, an agent nested in itself,
   chat spans with agent names, a span stored twice; parameter variants; both analyzers).
 
+## OTEL-G queries (step ceiling, unknown tool, malformed and oversized tool arguments)
+
+Four queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). They read standard
+OpenTelemetry names and two of OpenLIT's own; none uses a `trustabl.*` key.
+`oversized_tool_arguments` is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `step_ceiling` | [`step_ceiling.sql`](step_ceiling.sql) | no |
+| `unknown_tool_requested` | [`unknown_tool_requested.sql`](unknown_tool_requested.sql) | no |
+| `malformed_tool_arguments` | [`malformed_tool_arguments.sql`](malformed_tool_arguments.sql) | no |
+| `oversized_tool_arguments` | [`oversized_tool_arguments.sql`](oversized_tool_arguments.sql) | yes |
+
+- `step_ceiling` groups every span by agent and fires on a span whose `error.type` or
+  `StatusMessage`, lower-cased, matches `ceiling_error_pattern` (an RE2 pattern in the `WITH` line),
+  or, when the trace's root span is in the window, on at least `min_model_calls` inference calls
+  whose last (`argMaxIf` on start time, then span id) asked for tools: a finish reason in
+  `tool_call_reasons`, or a `tool_call` part in `gen_ai.output.messages` (OpenLIT writes
+  "completed" for every Responses API reply). The row says which (`limit_error` or
+  `cut_off_mid_loop`), with the error text, model and tool call counts and the last finish reasons.
+- `unknown_tool_requested` builds a second per-trace map, `SpanId -> (parent, is agent span,
+  definitions, handoffs)`, and walks each inference span up to its nearest agent span (`arrayFold`)
+  for the offered list, unless the span has its own. It compares the requested names
+  (`gen_ai.output.messages` tool_call parts, or `gen_ai.tool.name` split on ", ") with the definition
+  names, the handoff names and `transfer_to_<name>`, and counts spans other than `execute_tool` whose
+  error matches `not_found_pattern`. The two counts are joined per agent (`FULL OUTER JOIN`) and the
+  larger is compared with `min_unknown_requests`.
+- `malformed_tool_arguments` and `oversized_tool_arguments` expand each reply's tool_call parts
+  (`arrayJoin` over `JSONExtractArrayRaw`) and take the arguments text: a string as written, the
+  `raw` string of a one-key `{"raw": ...}` object, or (oversized only) the object's JSON text.
+  Malformed: text starting with `{` or `[` that is not a JSON object. Oversized: `length()` against
+  `max_argument_bytes`, and the longest `extractAll` run of base64 characters (64 or more, holding
+  upper case, lower case and a digit, after `\n` and `\r` escapes are removed) against
+  `min_blob_chars`.
+- All four use the agent lookup and one-call-once handling of OTEL-E (`LIMIT 1 BY TraceId, SpanId`;
+  an inference span inside an inference span is skipped).
+- ClickHouse 24.4: `arrayFold`, `arrayJoin`, `JSONExtractArrayRaw`, `JSONType`, `JSONLength`,
+  `extractAll`, `isValidJSON`, `FULL OUTER JOIN`, `LIMIT 1 BY`; the e2e run used 24.4.1.
+- Test: `python3 translations/openlit/tests/run_otel_batch_g_queries.py`. Each query's cases are
+  grouped by the reviewer questions that apply to it: per agent, counted once, look-alikes that must
+  stay silent (handoff tools, MCP tools, a list cut at 20, a tool's own `raw` parameter, free-form
+  input, hex digests, long finished runs, runs still going, other errors), the providers' and
+  frameworks' spellings, and content capture off; parameter variants; both analyzers.
+
 ## OTL-124 queries (agent output display)
 
 Two queries, one SQL file each, from Research Randy SCOPE-073 (OTL-124). Rule files are in
