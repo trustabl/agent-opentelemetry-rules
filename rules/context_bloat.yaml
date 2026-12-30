@@ -1,0 +1,93 @@
+# trustabl.context_bloat
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. An agent that appends every tool result and turn to its prompt grows its context until cost,
+# latency and answer quality suffer. Growth is judged within the run, from the first to the last
+# model call, with three guards: at least 3 calls with a token count, a first call of at least 10
+# tokens, and a last call of at least 2000 tokens (proportional growth on a tiny context is not a
+# problem). Comparing against each agent's usual size would need stored history and is not done.
+#
+# The attribute it reads is gen_ai.usage.input_tokens (semantic-conventions-genai,
+# model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d): "The total number
+# of input (prompt) tokens across all modalities. This value SHOULD include cached tokens", so the
+# ratio means the same for providers that cache and those that do not.
+#
+# Fires per agent in a run (trace and agent: the span's gen_ai.agent.id or its nearest ancestor's;
+# one group when none is found) whose
+# inference spans (chat, text_completion, generate_content) with input_tokens above 0 number at
+# least min_calls, whose first such span has at least min_first_tokens, whose last has at least
+# min_last_tokens, and where last / first >= growth_factor. The agent is accumulating tool output,
+# history or retrieved text without pruning: a leading indicator of truncation (truncation_loop),
+# cost growth and degraded answers.
+#
+# Names. gen_ai.usage.input_tokens, gen_ai.agent.id and gen_ai.operation.name are standard
+# OpenTelemetry names, read as they are. Evidence adds gen_ai.request.model. No trustabl.* key is
+# added and the labels spec is not touched.
+#
+# Not a duplicate. truncation_loop and cut_short_generation_answered read finish reasons, after the
+# context already caused a cut. usage_breakdown_exceeds_total checks one span's token arithmetic.
+# write_after_budget_stop and the budget rules read Trustabl budget labels, not token growth.
+#
+# Limits.
+#   - First and last are by span start time. A run is a trace; one agent's calls are grouped by
+#     agent so a small sub-agent call does not become the "first" of a big agent.
+#   - Agent: a span's gen_ai.agent.id or, when it has none, that of its nearest ancestor that has
+#     one. OpenLIT 1.45.1's OpenAI Agents instrumentation writes gen_ai.agent.id on the agent's
+#     invoke_agent span only (each turn is an unnamed invoke_agent under it), so tool and chat spans
+#     take it from there. Its value is a Python object id that is new for every agent run, so on
+#     OpenLIT the group is one run of an agent: an agent handed control twice is two groups. Spans with no agent in their ancestry are one group per trace. An agent
+#     span older than the lookback is not read, so its calls fall into that group.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id, as
+#     an exporter retry writes it) is dropped, and an inference span whose parent is also an
+#     inference span is skipped: it is the same call recorded twice. The Anthropic Python SDK
+#     (2.25.0) emits its own anthropic.messages.create chat span inside OpenLIT's; the outer counts
+#     (as in cut_short_generation_answered).
+#   - Spans without input_tokens (common for streamed responses) are skipped, so they neither count
+#     toward min_calls nor serve as first or last.
+#   - A run still going can fire, and fire again on later evaluations: dedupe by trace and agent.
+#   - The OpenLIT query reads the spans inside its lookback; a run longer than the lookback is
+#     judged on its recent calls only.
+#   - Static threshold only. An agent that accumulates context by design (long research runs) needs
+#     a higher growth_factor.
+
+id: trustabl.context_bloat
+title: Prompt size grew sharply over one agent's run
+severity: medium
+fix_class: agent.prune_context
+
+params:
+  growth_factor:
+    default: 3.0
+    description: Last call's input tokens divided by the first call's needed to fire.
+  min_calls:
+    default: 3
+    description: Inference spans with input_tokens above 0 needed before the rule judges the run.
+  min_first_tokens:
+    default: 10
+    description: The first call must have at least this many input tokens (a near-empty first prompt makes any ratio huge).
+  min_last_tokens:
+    default: 2000
+    description: The last call must have at least this many input tokens (3x growth of a tiny context is harmless).
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id_and_agent_id
+  condition:
+    first_last_ratio:
+      skip_nested_in_same_span_type: true
+      field: gen_ai.usage.input_tokens
+      order_by: start_time
+      skip_when_not_above: 0
+      min_spans: min_calls
+      first_gte: min_first_tokens
+      last_gte: min_last_tokens
+      ratio_gte: growth_factor
+
+evidence:
+  - gen_ai.usage.input_tokens
+  - gen_ai.request.model
+  - gen_ai.agent.id
+  - gen_ai.operation.name
+
+shadow: false

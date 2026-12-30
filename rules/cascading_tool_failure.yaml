@@ -1,0 +1,82 @@
+# trustabl.cascading_tool_failure
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. When every tool an agent switches to fails, the cause is usually a shared upstream
+# dependency (database, API gateway, network), not the agent. The calls since the last success are
+# read from the end of the run: 3 or more failures across at least 2 distinct tools. It is not
+# retry_storm (one tool) or thrashing (alternation).
+#
+# Fires per agent in a run (trace) whose execute_tool spans, ordered by start time, END in a streak
+# of at least min_failures failed calls (error.type set) spanning at least min_distinct_tools tool
+# names. A streak broken by a success is not counted, so an agent that recovered is not flagged.
+#
+# Per agent, not per trace. Three sub-agents that each had one failed call are three agents with one
+# failure each, not a cascade, and a sub-agent whose own calls all failed fires even if its
+# orchestrator's next call succeeded. A fan-out orchestrator is where a per-trace reading misfires:
+# in a real
+# OpenLIT run (tests/e2e, ag_fanout) three sub-agents started in parallel, each failed once, and
+# the per-trace streak read three failures across three tools.
+#
+# Names. error.type, gen_ai.tool.name and gen_ai.operation.name are standard OpenTelemetry names,
+# read as tool_error_result_answered reads them (a tool call failed when error.type is set). No
+# trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. retry_storm counts attempts of one call; tool_loop counts identical inputs;
+# tool_error_result_answered fires on a final answer after a tool whose last call failed, per tool,
+# and needs trustabl.exit_reason. This rule needs no label and judges the run's trailing streak
+# across tools, whatever the outcome.
+#
+# Limits.
+#   - Ordering is by span start time; parallel tool calls that start in the same instant are ordered
+#     by span id.
+#   - A run is a trace. A run still going is judged on the calls so far: it fires while the streak
+#     lasts and stops firing once a call succeeds. Each evaluation re-reads the window: dedupe by
+#     trace id and agent id.
+#   - Agent: a span's gen_ai.agent.id or, when it has none, that of its nearest ancestor that has
+#     one. OpenLIT 1.45.1's OpenAI Agents instrumentation writes gen_ai.agent.id on the agent's
+#     invoke_agent span only (each turn is an unnamed invoke_agent under it), so tool and chat spans
+#     take it from there. Its value is a Python object id that is new for every agent run, so on
+#     OpenLIT the group is one run of an agent: an agent handed control twice is two groups. Spans with no agent in their ancestry are one group per trace. An agent
+#     span older than the lookback is not read, so its calls fall into that group.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id, as
+#     an exporter retry writes it) is dropped, and an execute_tool span whose parent is also an
+#     execute_tool span is skipped: it is the same call recorded by a second instrumentation (an
+#     app's own tracing decorator inside OpenLIT's span); the outer span counts. A tool that runs a
+#     sub-agent is not affected: the sub-agent's tool spans sit under its invoke_agent span.
+#   - A tool that reports failure in its result without setting error.type is a success here.
+#   - The OpenLIT query reads the spans inside its lookback; a streak that started before it is
+#     counted from the lookback's start.
+
+id: trustabl.cascading_tool_failure
+title: The run's last tool calls all failed, across several different tools
+severity: high
+fix_class: agent.handle_tool_errors
+
+params:
+  min_failures:
+    default: 3
+    description: Failed tool calls in the trailing streak needed to fire.
+  min_distinct_tools:
+    default: 2
+    description: Distinct gen_ai.tool.name values in the streak needed to fire (1 would overlap retry_storm).
+
+when:
+  span: execute_tool
+  window: per_trace_id_and_agent_id
+  condition:
+    trailing_streak:
+      skip_nested_in_same_span_type: true
+      order_by: start_time
+      field: error.type
+      present: true
+      min_length: min_failures
+      distinct_field: gen_ai.tool.name
+      min_distinct: min_distinct_tools
+
+evidence:
+  - gen_ai.tool.name
+  - error.type
+  - gen_ai.agent.id
+
+shadow: false

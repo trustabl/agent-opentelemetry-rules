@@ -659,6 +659,80 @@ in chdb with fire, silent and edge cases (`translations/openlit/tests/run_otel_b
 the tool_loop and no_progress cases in `run_core_queries.py` and `run_queries.py`). Not run against a
 live OpenLIT or a real SDK trace.
 
+## OTEL-D: model response rules
+
+Two rules on model responses. Both read only standard OpenTelemetry names
+(`gen_ai.response.finish_reasons`, `gen_ai.usage.output_tokens`); no `trustabl.*` key was added and
+the labels spec was not touched. Reasons and limits are in each rule header.
+
+| Rule | Severity | Fix class | Shadow |
+|---|---|---|---|
+| [`truncation_loop`](rules/truncation_loop.yaml) | medium | `agent.handle_truncated_generation` | no |
+| [`empty_model_response`](rules/empty_model_response.yaml) | high | `agent.handle_empty_generation` | no |
+
+- `truncation_loop`: two or more inference spans in one run (trace) whose finish reasons say the
+  output hit a token limit (`length`, `max_tokens`, `model_length`, `max_output_tokens`). Unlike
+  `cut_short_generation_answered`, it counts truncations anywhere in the run, whatever the outcome,
+  and only output-limit reasons.
+- `empty_model_response`: an inference span with a normal stop (`stop`, `end_turn`, `stop_sequence`,
+  `complete`) and `gen_ai.usage.output_tokens` of 0. A missing count is not 0, so streamed responses
+  without usage are silent.
+
+Finish reasons are compared without case and surrounding spaces, so each provider's spelling counts
+(comparing against OpenAI's strings alone would leave these rules unable to fire for Anthropic
+agents). That comparison is the new IR form `contains_any_casefold`; it and the
+general `count_where` and numeric `eq` forms are documented in `rule-ir-schema.yaml` under
+`otel_d_additions`. `cut_short_generation_answered` keeps its exact `contains_any`, so it still does
+not read `max_tokens`; changing that is left for a separate change. The OpenLIT queries were run in
+chdb 4.5.1 and 2.0.4 (ClickHouse 24.5.1) with fire, silent and edge cases, with both analyzers
+(`translations/openlit/tests/run_otel_batch_d_queries.py`), and end to end through OpenLIT's own
+ingest (see OTEL-E).
+
+## OTEL-E: run-shape, credential and skill rules
+
+Five rules; reasons and limits are in each header. None adds a `trustabl.*` key or touches the
+labels spec. Four are active;
+`skill_digest_unverified` is shadow until something emits `acs.skill.load`.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`context_bloat`](rules/context_bloat.yaml) | medium | `agent.prune_context` | `gen_ai.usage.input_tokens` | no |
+| [`cascading_tool_failure`](rules/cascading_tool_failure.yaml) | high | `agent.handle_tool_errors` | `error.type`, `gen_ai.tool.name` | no |
+| [`early_tool_failure`](rules/early_tool_failure.yaml) | medium | `agent.fix_setup` | `error.type` | no |
+| [`repeated_credential_reads`](rules/repeated_credential_reads.yaml) | medium | `policy.restrict_credential_access` | `trustabl.constraint.data_class` | no |
+| [`skill_digest_unverified`](rules/skill_digest_unverified.yaml) | high | `policy.pin_skill_digest` | `acs.skill.digest_verified` (OWASP ACS-Trace `acs.skill.load`) | yes |
+
+- `context_bloat`: one agent's input tokens grew at least 3x from its first to its last model call,
+  with at least 3 calls, a first call of 10+ tokens and a last of 2000+. A per-agent baseline would
+  need stored history and is not used.
+- `cascading_tool_failure`: one agent's tool calls end in 3+ failures across 2+ tools. Only the
+  trailing streak counts, so an agent that recovered is silent. Judged per agent: three sub-agents
+  that each failed once do not fire.
+- `early_tool_failure`: one of a finished run's first 2 tool calls failed (setup faults). An empty
+  early response is `empty_model_response`'s.
+- `repeated_credential_reads`: 3+ tool calls in a run whose Guard data class includes `credentials`.
+  It reads the spec's `trustabl.constraint.data_class`, not the proposed `trustabl.tool.data_class`,
+  so it is active wherever the ACS Guardian classifies calls.
+- `skill_digest_unverified` (shadow): an ACS-Trace `acs.skill.load` span with
+  `acs.skill.digest_verified` false. The attribute is an optional, framework-asserted hint in
+  ACS-Trace; a load without it is silent. Shadow because nothing emits `acs.skill.load` yet: the ACS
+  reference Guardian checks skill digests itself and writes no trace spans.
+
+Agent and duplicates. `context_bloat` and `cascading_tool_failure` group a trace's spans by agent,
+taking `gen_ai.agent.id` from the nearest ancestor that has one (OpenLIT writes it on the agent's
+`invoke_agent` span, not on its chat or tool spans). The five counting rules count one call once: a
+span stored twice (an exporter retry) is read once, and a span inside a span of the same type (an
+app's own `execute_tool` span inside OpenLIT's, the Anthropic SDK's chat span inside OpenLIT's) is
+skipped. Both came from review of PR #25.
+
+New IR forms (`first_last_ratio`, `trailing_streak`, `first_n`, `root_span_in_window`, `eq_casefold`,
+the `per_trace_id_and_agent_id` window, `skip_nested_in_same_span_type`) are in `rule-ir-schema.yaml` under `otel_e_additions`. Tested
+in chdb 4.5.1 and 2.0.4 with both analyzers (`translations/openlit/tests/run_otel_batch_e_queries.py`),
+and, with the two OTEL-D rules, end to end: OpenLIT's Python SDK against a scripted model server,
+through OpenLIT's own `otlp-receiver` built from source, into ClickHouse 24.4.1; each query hit
+exactly its expected scenarios (`translations/openlit/tests/e2e/`, not part of `run_all.py`). Not run
+against production traffic.
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

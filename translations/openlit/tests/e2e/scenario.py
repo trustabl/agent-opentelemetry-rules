@@ -1,0 +1,174 @@
+"""Run one scenario as an OpenLIT-instrumented app. service.name = the scenario name.
+
+  python scenario.py <name>
+Spans go to OpenLIT's otlp-receiver on http://127.0.0.1:4318 through openlit.init.
+"""
+import asyncio
+import os
+import sys
+
+os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
+os.environ.setdefault("ANTHROPIC_API_KEY", "test-not-real")
+NAME = sys.argv[1]
+MOCK = os.environ.get("E2E_MOCK_URL", "http://127.0.0.1:8765/v1")
+
+import openlit  # noqa: E402
+
+openlit.init(otlp_endpoint=os.environ.get("E2E_OTLP_ENDPOINT", "http://127.0.0.1:4318"), application_name=NAME, environment="e2e",
+             disable_metrics=True, capture_message_content=False)
+
+from opentelemetry import trace  # noqa: E402
+
+tracer = trace.get_tracer("e2e-harness")
+
+
+def openai_calls(models, stream=False):
+    from openai import OpenAI
+    c = OpenAI(base_url=MOCK)
+    with tracer.start_as_current_span("invoke_agent e2e", attributes={"gen_ai.operation.name": "invoke_agent"}):
+        for m in models:
+            if stream:
+                for _ in c.chat.completions.create(model=m, messages=[{"role": "user", "content": "hi"}], stream=True):
+                    pass
+            else:
+                c.chat.completions.create(model=m, messages=[{"role": "user", "content": "hi"}], max_tokens=64)
+
+
+def anthropic_calls(models):
+    from anthropic import Anthropic
+    c = Anthropic(base_url=MOCK.removesuffix("/v1"))
+    with tracer.start_as_current_span("invoke_agent e2e", attributes={"gen_ai.operation.name": "invoke_agent"}):
+        for m in models:
+            c.messages.create(model=m, max_tokens=64, messages=[{"role": "user", "content": "hi"}])
+
+
+def make_tool(name, host_span=False):
+    """A function tool; _fail tools raise. host_span: the tool body also records the call in its own
+    execute_tool span, as an app with its own tracing decorator would, so the call is recorded twice
+    (the host's span inside OpenLIT's)."""
+    from agents import function_tool
+
+    def fn(q: str) -> str:
+        def body():
+            if name.endswith("_fail"):
+                raise RuntimeError(f"{name} upstream unavailable")
+            return f"{name} ok"
+        if not host_span:
+            return body()
+        with tracer.start_as_current_span(f"execute_tool {name}", attributes={
+                "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name}) as s:
+            try:
+                return body()
+            except Exception as e:
+                s.set_attribute("error.type", type(e).__name__)
+                raise
+    fn.__name__ = name
+    return function_tool(fn, name_override=name)
+
+
+def make_agent(name, plan, tools=(), bloat=False, host_span=False):
+    from agents import Agent, OpenAIChatCompletionsModel
+    from openai import AsyncOpenAI
+    steps = [n for step in plan for n in step.split("+")]
+    own = [make_tool(n, host_span) for n in dict.fromkeys(steps) if n not in {t.name for t in tools}]
+    model = OpenAIChatCompletionsModel(model=("agent-bloat:" if bloat else "agent:") + ",".join(plan),
+                                       openai_client=AsyncOpenAI(base_url=MOCK))
+    return Agent(name=name, instructions="Help.", tools=list(tools) + own, model=model)
+
+
+def agent_run(plan, bloat=False, host_span=False):
+    from agents import Runner
+    asyncio.run(Runner.run(make_agent("support", plan, bloat=bloat, host_span=host_span), "Look this up."))
+
+
+def subagent_run(orchestrator_plan, workers):
+    """An orchestrator whose tools are sub-agents (Agent.as_tool); workers: {tool name: worker plan}."""
+    from agents import Runner
+    tools = [make_agent(f"worker_{n}", plan).as_tool(tool_name=n, tool_description=f"Ask {n}.")
+             for n, plan in workers.items()]
+    asyncio.run(Runner.run(make_agent("orchestrator", orchestrator_plan, tools=tools), "Sort this out."))
+
+
+def export_twice():
+    """Export every span marked e2e.export_twice a second time, as an exporter retry after a lost
+    acknowledgement does: the receiver stores the same (TraceId, SpanId) twice."""
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace import SpanProcessor
+    exp = OTLPSpanExporter(endpoint=os.environ.get("E2E_OTLP_ENDPOINT", "http://127.0.0.1:4318") + "/v1/traces")
+
+    class Again(SpanProcessor):
+        def on_end(self, span):
+            if span.attributes.get("e2e.export_twice"):
+                exp.export([span])
+    trace.get_tracer_provider().add_span_processor(Again())
+
+
+def manual_tools(kind):
+    """Host-made execute_tool spans: credential reads labelled with the labels SDK, as a host does
+    with the Guardian's answer (mark_constraint)."""
+    from agent_reliability_otel_labels import mark_constraint
+    with tracer.start_as_current_span("invoke_agent e2e", attributes={"gen_ai.operation.name": "invoke_agent"}):
+        reads = {"creds3": [["credentials"], ["credentials", "pii"], ["credentials"]],
+                 "creds2": [["credentials"], ["credentials"]],
+                 "creds2_dup": [["credentials"], ["credentials"]],
+                 "pii3": [["pii"], ["pii"], ["pii"]]}[kind]
+        if kind.endswith("_dup"):
+            export_twice()
+        for i, classes in enumerate(reads):
+            with tracer.start_as_current_span("execute_tool read_file", attributes={
+                    "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": f"read_{i}",
+                    **({"e2e.export_twice": True} if kind.endswith("_dup") and i == 0 else {})}) as s:
+                mark_constraint(s, {"trustabl.constraint.decision": "deny" if i == 1 else "allow",
+                                    "trustabl.constraint.data_class": classes})
+
+
+def skill(verified):
+    attrs = {"acs.skill.id": "pdf-tools", "acs.skill.digest.algorithm": "sha-256",
+             "acs.skill.digest.value": "9f2c", "acs.skill.load_trigger": "model",
+             "acs.skill.load_path": ["root", "pdf-tools"], "acs.session.id": "s-e2e"}
+    if verified is not None:
+        attrs["acs.skill.digest_verified"] = verified  # a real OTel boolean
+    with tracer.start_as_current_span("acs.skill.load", attributes=attrs):
+        pass
+
+
+S = {
+    # truncation_loop / empty_model_response, OpenAI and Anthropic instrumentations
+    "oa_trunc2": lambda: openai_calls(["mock-length", "mock-ok", "mock-length"]),
+    "oa_trunc1": lambda: openai_calls(["mock-length", "mock-ok"]),
+    "an_trunc2": lambda: anthropic_calls(["claude-length", "claude-length"]),
+    "oa_empty": lambda: openai_calls(["mock-empty"]),
+    "an_empty": lambda: anthropic_calls(["claude-empty"]),
+    "oa_ok": lambda: openai_calls(["mock-ok", "mock-ok"]),
+    "an_ok": lambda: anthropic_calls(["claude-ok"]),
+    "oa_stream_empty": lambda: openai_calls(["mock-empty"], stream=True),
+    "oa_stream_ok": lambda: openai_calls(["mock-ok"], stream=True),
+    # context_bloat / cascading / early, OpenAI Agents SDK instrumentation
+    "ag_bloat": lambda: agent_run(["search_ok", "kb_ok", "search_ok"], bloat=True),
+    "ag_flat": lambda: agent_run(["search_ok", "kb_ok", "search_ok"]),
+    "ag_cascade": lambda: agent_run(["search_ok", "db_fail", "crm_fail", "db_fail"]),
+    "ag_recover": lambda: agent_run(["db_fail", "crm_fail", "kb_fail", "kb_ok"]),
+    "ag_one_tool": lambda: agent_run(["db_fail", "db_fail", "db_fail"]),
+    "ag_early": lambda: agent_run(["auth_fail", "db_ok"]),
+    "ag_clean": lambda: agent_run(["db_ok", "crm_ok"]),
+    # review of PR #25: per agent, and one call counted once
+    "ag_fanout": lambda: subagent_run(["w_db+w_crm+w_kb"], {"w_db": ["db_fail"], "w_crm": ["crm_fail"],
+                                                            "w_kb": ["kb_fail"]}),
+    "ag_sub_streak": lambda: subagent_run(["w_ops", "notify_ok"], {"w_ops": ["db_fail", "crm_fail", "db_fail"]}),
+    "ag_host_dup": lambda: agent_run(["search_ok", "db_fail", "crm_fail"], host_span=True),
+    "an_bloat2": lambda: anthropic_calls(["claude-tokens-1000", "claude-tokens-4000"]),
+    "an_bloat3": lambda: anthropic_calls(["claude-tokens-1000", "claude-tokens-2000", "claude-tokens-4000"]),
+    # repeated_credential_reads (labels SDK) / skill_digest_unverified (ACS names)
+    "lb_creds3": lambda: manual_tools("creds3"),
+    "lb_creds2": lambda: manual_tools("creds2"),
+    "lb_pii3": lambda: manual_tools("pii3"),
+    "lb_creds2_dup": lambda: manual_tools("creds2_dup"),
+    "acs_false": lambda: skill(False),
+    "acs_true": lambda: skill(True),
+    "acs_absent": lambda: skill(None),
+}
+if NAME == "--list":
+    print(" ".join(S))
+    sys.exit(0)
+S[NAME]()
+trace.get_tracer_provider().force_flush()
