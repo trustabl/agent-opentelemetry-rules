@@ -1,0 +1,71 @@
+# trustabl.early_tool_failure
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A failure at the very start of a run points to a setup fault (malformed input, missing
+# parameters, an auth failure on the first tool call) rather than to the agent's reasoning: debug the
+# setup, not the agent.
+#
+# This rule takes a failed early tool call. The empty early response is
+# empty_model_response's (which fires at any step); a run that errored by step 2 needs a step count
+# that standard spans do not carry.
+#
+# Fires per finished run (trace with a root span, ParentSpanId empty, that started inside the
+# lookback) in which at least one of the first max_tool_calls execute_tool spans, ordered by start
+# time, failed (error.type set).
+#
+# Names. error.type, gen_ai.tool.name and gen_ai.operation.name are standard OpenTelemetry names,
+# read as tool_error_result_answered reads them. No trustabl.* key is added and the labels spec is
+# not touched.
+#
+# Not a duplicate. cascading_tool_failure judges the run's last calls; tool_error_result_answered
+# judges a final answer after an unrecovered failure. This rule judges the first calls, whether or
+# not the agent recovered: a run that recovered from a failing first call still points to a setup
+# fault worth fixing. It can fire beside them.
+#
+# Limits.
+#   - "Step" is the order of tool calls, not trustabl.step_index: model calls in between do not
+#     count, so the first two tool calls may come after several model calls.
+#   - The run must have a root span inside the lookback, so a run is judged once it has finished (the
+#     root exports when it ends) and only when it started inside the lookback, which makes its
+#     first tool calls certain. Each evaluation re-reads the window: dedupe by trace id.
+#   - A tool that reports failure in its result without setting error.type is a success here.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id, as
+#     an exporter retry writes it) is dropped, and an execute_tool span whose parent is also an
+#     execute_tool span is skipped: it is the same call recorded by a second instrumentation (an
+#     app's own tracing decorator inside OpenLIT's span); the outer span counts. A tool that runs a
+#     sub-agent is not affected: the sub-agent's tool spans sit under its invoke_agent span.
+#   - The first calls are the run's, whichever agent made them; a sub-agent's first failed call
+#     later in the run is not judged.
+#   - Single occurrences are expected now and then (a flaky dependency at start-up); alert on the
+#     rate per agent rather than on each row.
+
+id: trustabl.early_tool_failure
+title: One of the run's first tool calls failed
+severity: medium
+fix_class: agent.fix_setup
+
+params:
+  max_tool_calls:
+    default: 2
+    description: How many of the run's first tool calls are judged.
+
+when:
+  span: execute_tool
+  window: per_trace_id
+  requires: root_span_in_window
+  condition:
+    first_n:
+      skip_nested_in_same_span_type: true
+      order_by: start_time
+      n: max_tool_calls
+      any:
+        field: error.type
+        present: true
+
+evidence:
+  - gen_ai.tool.name
+  - error.type
+  - gen_ai.agent.id
+
+shadow: false

@@ -1,0 +1,85 @@
+# trustabl.delegation_loop
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. Two or more agents can hand control to each other in a cycle (A hands off to B, B hands back
+# to A, A hands to B again) and keep going round instead of converging: no single agent run
+# misbehaves, the system of runs spins. A supervisor that delegates, gets the result back,
+# delegates once more and finishes is normal and must not fire.
+#
+# Here a delegation is an invoke_agent span with an agent name nested under another invoke_agent
+# span with a different agent name, the nearest one above it: the outer agent delegated to the
+# inner. That covers both ways the OpenAI Agents SDK delegates, as OpenLIT 1.45.1 records them
+# (tests/e2e, ag_handoff_loop and ag_nested_loop): a handoff is an "invoke_agent <target>" span
+# inside the source agent's turn, and an agent run as a tool is the target's invoke_agent span
+# under the tool's execute_tool span.
+#
+# A delegation is REPEATED when the same agent hands control to the same agent again (same source
+# and target) after control came back to the source in between from downstream: a delegation into
+# it from an agent reached since the earlier one (that delegation's target, or a target after it).
+# triage -> billing, billing -> triage, triage -> billing again. A loop is control going round the
+# same path more than once, not an agent being visited again: a hub that routes to several agents
+# and gets control back from each (triage -> billing -> triage -> refund -> triage -> shipping ->
+# triage) is normal routing and repeats no delegation (review of PR #27).
+#
+# Fires per run (trace) with at least min_repeated_delegations repeated delegations. The default 2
+# draws the line for a two-agent ping-pong after the supervisor case above: five agent runs (triage,
+# billing, triage, billing, triage) repeat two delegations and fire; four runs repeat one and stay
+# silent. An
+# orchestrator that calls the same worker many times repeats its delegation, but control never comes
+# back to it through a delegation (the worker returns as a tool result), so it is silent; so is one
+# whose worker calls a sub-worker each time (orchestrator -> worker -> sub-worker, three times): the
+# worker is called again from above, not handed control back from below. A cycle
+# through three agents repeats too: a -> b -> c -> a -> b repeats a -> b and b -> c.
+#
+# Names. gen_ai.agent.name, gen_ai.agent.id and gen_ai.operation.name are standard OpenTelemetry
+# names, read as they are. The agent is its name, or its id when no name is written. The name is
+# used first because OpenLIT 1.45.1 writes a new gen_ai.agent.id for every agent run (a Python
+# object id), so the same agent handed control twice has two ids and one name. No trustabl.* key is
+# added and the labels spec is not touched.
+#
+# Not a duplicate. handoff_unbound and agent_handoff_latent_unguarded check policy on a handoff,
+# not whether handoffs go round in a loop; tool_thrashing reads tool calls within one agent run.
+#
+# Limits.
+#   - Agents are told apart by name. Two different agents with the same name are one agent here,
+#     and an instrumentation that writes neither name nor id on invoke_agent is not seen.
+#   - Only nesting is read. A framework that runs each agent as a sibling span with nothing to say
+#     which agent passed control (no handoff span inside the source) shows no delegation; nor does a
+#     run split across traces.
+#   - A hub that sends the same agent work twice in a run, with control back in between (triage ->
+#     billing -> triage -> refund -> triage -> billing -> triage), repeats two delegations and fires:
+#     the hub and billing went round the same path twice. Raise min_repeated_delegations where that
+#     is normal.
+#   - Severity does not rise with the loop's length; repeated_delegations in the row shows how far
+#     the loop went.
+#   - One delegation counts once: a row that repeats a span already read is dropped.
+#   - A run still going can fire. Each evaluation re-reads the window: dedupe by trace id.
+
+id: trustabl.delegation_loop
+title: Agents kept handing control back and forth
+severity: high
+fix_class: agent.cap_delegation_depth
+
+params:
+  min_repeated_delegations:
+    default: 2
+    description: >
+      Delegations in one run that repeat an earlier one (same source and target) after control came
+      back to the source in between (2 = a two-agent ping-pong over five agent runs).
+
+when:
+  span: invoke_agent
+  window: per_trace_id
+  condition:
+    repeated_delegations:
+      agent_field: gen_ai.agent.name
+      agent_fallback_field: gen_ai.agent.id
+      order_by: start_time
+    gte: min_repeated_delegations
+
+evidence:
+  - gen_ai.agent.name
+  - gen_ai.agent.id
+
+shadow: false
