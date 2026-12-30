@@ -1,0 +1,78 @@
+# trustabl.tool_thrashing
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. An agent that keeps cycling through the same few tools (search, fetch, search, fetch, ...)
+# usually cannot reconcile what they return and is not converging. Every window of the run is
+# checked, so a cycle the agent later broke out of still counts.
+#
+# Fires per agent in a run (trace) whose tool calls, ordered by start time, contain a cycle of
+# min_cycle_length to max_cycle_length tool names (at least two distinct) repeated
+# min_repetitions times back to back, anywhere in the run. Defaults 2, 4 and 3: a two-tool
+# ping-pong needs 6 calls; a three-tool cycle needs 9. Two repetitions would be enough if arguments
+# were compared too; on tool names alone two repetitions catches ordinary search-then-read
+# exploration, so three are required.
+#
+# Shadow (review of PR #27): recorded, not alerted, until its false-positive rate is known. Tool
+# names alone also match ordinary work: a coding agent that reads and edits three different files
+# cycles read, edit three times and fires. A path to promote it: compare the tool name together
+# with trustabl.tool.input_fp where it is written (as tool_loop does), so the cycle must repeat the
+# same calls.
+#
+# Names. gen_ai.tool.name, gen_ai.operation.name and gen_ai.agent.id are standard OpenTelemetry
+# names, read as they are. No trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. tool_loop counts repeats of one call with identical input
+# (trustabl.tool.input_fp); no_progress needs the app's progress marker; cascading_tool_failure
+# reads failures. This rule reads only the order of tool names, whatever the inputs and outcomes,
+# and needs a cycle of at least two tools (one tool repeated is tool_loop's).
+#
+# Limits.
+#   - Tool names only. An agent that alternates search and read, or read and edit, on different
+#     inputs, making progress, fires after three rounds (the reason it is shadow).
+#     Raise min_repetitions for agents built that way. Telling a productive cycle from a stuck one
+#     by whether the output changes would need tool results.
+#   - The cycle must repeat back to back. A model call in between does not break it (only tool
+#     calls are ordered); another tool call does.
+#   - Agent: the span's gen_ai.agent.id or its nearest ancestor's. On OpenLIT the group is one agent
+#     run, so a cycle that spans a handoff and back is not joined. Spans with no agent in their
+#     ancestry are one group per trace.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id) is
+#     dropped, and an execute_tool span whose parent is also an execute_tool span is skipped.
+#   - The row reports the latest qualifying window (at the same end, the shortest cycle). A run
+#     still going can fire. Each evaluation re-reads the window: dedupe by trace id and agent id.
+
+id: trustabl.tool_thrashing
+title: Agent kept cycling through the same few tools
+severity: medium
+fix_class: agent.cap_steps
+
+params:
+  min_cycle_length:
+    default: 2
+    description: Shortest cycle, in tool calls (1 would be tool_loop's repeat).
+  max_cycle_length:
+    default: 4
+    description: Longest cycle, in tool calls.
+  min_repetitions:
+    default: 3
+    description: Times the cycle must repeat back to back.
+
+when:
+  span: execute_tool
+  window: per_trace_id_and_agent_id
+  condition:
+    repeating_cycle:
+      skip_nested_in_same_span_type: true
+      order_by: start_time
+      field: gen_ai.tool.name
+      min_length: min_cycle_length
+      max_length: max_cycle_length
+      min_repetitions: min_repetitions
+      min_distinct: 2
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.agent.id
+
+shadow: true   # tool names alone match ordinary read/edit work; see header

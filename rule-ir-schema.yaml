@@ -814,3 +814,396 @@ otl_121_additions:
         count_links: true
         settle_s: settle_s
     used_by: trace_context_hop_not_joined
+
+# ============================================================
+# OTEL-D additions (rules/truncation_loop.yaml, rules/empty_model_response.yaml)
+# ============================================================
+# Additive: nothing above changes. The condition vocabulary is open (when.condition): these entries
+# document the forms the two rules use, so a translation pack knows how to read them.
+otel_d_additions:
+  when.condition.field with contains_any_casefold:
+    type: parameter name (a list)
+    description: >
+      Like contains_any, for a string array attribute (gen_ai.response.finish_reasons): true when any
+      element equals any element of the parameter, after both are lower-cased and trimmed of
+      surrounding spaces. A plain string value is read as a one-element array, a comma list as its
+      parts. The parameter's elements are written in lower case. Used where providers spell the same
+      value differently (length, max_tokens, MAX_TOKENS; stop, end_turn, STOP). contains_any stays
+      exact; cut_short_generation_answered keeps it.
+    example:
+      field: gen_ai.response.finish_reasons
+      contains_any_casefold: truncation_reasons
+    used_by: truncation_loop, empty_model_response
+
+  when.condition.count_where:
+    type: object (a field condition), with gte beside it
+    description: >
+      Counts the spans of the window (when.window) that match `span` and the field condition, and
+      is true when the count is at least gte (a number or a parameter name). A span counts once
+      however many elements of an array attribute match. repeated_policy_denials uses the same form
+      with eq; truncation_loop uses it with contains_any_casefold.
+    example:
+      count_where:
+        field: gen_ai.response.finish_reasons
+        contains_any_casefold: truncation_reasons
+      gte: min_truncations
+    used_by: repeated_policy_denials, truncation_loop
+
+  when.condition.field with eq and a number:
+    type: number
+    description: >
+      Numeric equality for an attribute that holds a count (gen_ai.usage.output_tokens). The value is
+      read as a number, so "0" and "0.0" equal 0. A missing, empty or non-numeric value is false, not
+      0: an instrumentation that leaves usage out (common for streamed responses) is not read as a
+      zero count.
+    example:
+      field: gen_ai.usage.output_tokens
+      eq: 0
+    used_by: empty_model_response
+
+# ============================================================
+# OTEL-E additions (rules/context_bloat.yaml, rules/cascading_tool_failure.yaml,
+# rules/early_tool_failure.yaml, rules/repeated_credential_reads.yaml,
+# rules/skill_digest_unverified.yaml)
+# ============================================================
+# Additive: nothing above changes. repeated_credential_reads uses count_where with contains_any
+# (both already defined); the other four use the forms below.
+otel_e_additions:
+  when.window per_trace_id_and_agent_id:
+    type: window value
+    description: >
+      Groups the spans of a trace by agent: a span's gen_ai.agent.id or, when it has none, that of
+      its nearest ancestor (by parent span id) that has one. Instrumentations write the id on the
+      agent's invoke_agent span, not on its chat and tool spans (OpenLIT 1.45.1, where the value is
+      new for every agent run, so a group is one run of an agent). Spans with no
+      agent in their ancestry form one group per trace. Used where one agent's calls must not mix
+      with a sub-agent's.
+    used_by: context_bloat, cascading_tool_failure
+
+  when.condition.*.skip_nested_in_same_span_type:
+    type: flag (on count_where, trailing_streak, first_n, first_last_ratio)
+    description: >
+      A span whose parent also matches `span` is not counted: one call recorded by two
+      instrumentations (an app's own execute_tool span inside OpenLIT's; the Anthropic Python SDK's
+      chat span inside OpenLIT's) counts once, as the outer span. PR #26 proposes the same flag on
+      last_span_in_trace (cut_short_generation_answered). Independently of the flag, a row that
+      repeats a span already read (same trace id and span id, as an exporter retry writes it) is
+      read once by every counting form.
+    example:
+      count_where:
+        skip_nested_in_same_span_type: true
+        field: trustabl.constraint.data_class
+        contains_any: data_classes
+      gte: min_reads
+    used_by: context_bloat, cascading_tool_failure, early_tool_failure, repeated_credential_reads,
+      truncation_loop
+
+  when.condition.first_last_ratio:
+    type: object
+    description: >
+      Orders the window's matching spans by order_by (start_time), drops those whose numeric field
+      is missing or not above skip_when_not_above, and is true when at least min_spans remain, the
+      first remaining value is at least first_gte, the last at least last_gte, and last / first is at
+      least ratio_gte. Each of the four limits is a number or a parameter name.
+    example:
+      first_last_ratio:
+        field: gen_ai.usage.input_tokens
+        order_by: start_time
+        skip_when_not_above: 0
+        min_spans: min_calls
+        first_gte: min_first_tokens
+        last_gte: min_last_tokens
+        ratio_gte: growth_factor
+    used_by: context_bloat
+
+  when.condition.trailing_streak:
+    type: object
+    description: >
+      Orders the window's matching spans by order_by (start_time, then span id) and takes the spans
+      after the last one where the field condition (field with present, eq or in) is false: the
+      streak the window ends in. True when the streak has at least min_length spans and, when
+      distinct_field is given, at least min_distinct values of it.
+    example:
+      trailing_streak:
+        order_by: start_time
+        field: error.type
+        present: true
+        min_length: min_failures
+        distinct_field: gen_ai.tool.name
+        min_distinct: min_distinct_tools
+    used_by: cascading_tool_failure
+
+  when.condition.first_n:
+    type: object
+    description: >
+      Orders the window's matching spans by order_by (start_time, then span id), keeps the first n
+      (a number or a parameter name), and applies `any` (true when one of them meets the field
+      condition) or `all`.
+    used_by: early_tool_failure
+
+  when.requires root_span_in_window:
+    type: flag
+    description: >
+      The trace is judged only when its root span (no parent) started inside the evaluation window.
+      The root exports when the run ends and starts before every other span, so the run has
+      finished and all of its spans are in the window: "first" means the run's first.
+    used_by: early_tool_failure
+
+  when.condition.field with eq_casefold:
+    type: string
+    description: >
+      Like eq, compared after lower-casing and trimming both sides. For a boolean attribute written
+      by an exporter as text (false, False), or a value whose case varies by producer.
+    used_by: skill_digest_unverified
+
+# ============================================================
+# OTEL-F additions (rules/served_model_mismatch.yaml, rules/tool_thrashing.yaml,
+# rules/delegation_loop.yaml)
+# ============================================================
+# Additive: nothing above changes. All three use the per_trace_id_and_agent_id window or
+# per_trace_id and skip_nested_in_same_span_type from otel_e_additions where they apply.
+# tool_thrashing is shadow: true (record without alerting) until its false-positive rate is known.
+otel_f_additions:
+  when.condition.fields_differ:
+    type: object
+    description: >
+      True for a span whose two fields (left, right) both hold a value and differ after the
+      normalize function is applied to each, unless the normalized pair is listed in the parameter
+      named by unless_pair_in. A span missing either field is skipped. normalize: model_family
+      lower-cases and trims, drops everything up to the last "/", a Bedrock region prefix (us.,
+      eu., apac., us-gov., global.), one trailing version marker (-latest; a date -YYYY-MM-DD,
+      -YYYYMMDD or @YYYYMMDD with an optional -vN:M; -NNNN; -NNN; -vN:M) and then a trailing -0
+      minor version, so dated snapshots of a model and Anthropic's -0 aliases compare equal. The
+      parameter's default may list pairs (documented vendor aliases).
+    example:
+      fields_differ:
+        left: gen_ai.request.model
+        right: gen_ai.response.model
+        normalize: model_family
+        unless_pair_in: aliases
+    used_by: served_model_mismatch
+
+  when.condition.repeating_cycle:
+    type: object
+    description: >
+      Orders the window's matching spans by order_by (start_time, then span id) and reads field in
+      that order. True when, somewhere, a pattern of min_length to max_length values with at least
+      min_distinct distinct values repeats min_repetitions times back to back. Every window is
+      checked; the finding reports the latest one (at the same end, the shortest pattern). Each of
+      the limits is a number or a parameter name.
+    example:
+      repeating_cycle:
+        order_by: start_time
+        field: gen_ai.tool.name
+        min_length: min_cycle_length
+        max_length: max_cycle_length
+        min_repetitions: min_repetitions
+        min_distinct: 2
+    used_by: tool_thrashing
+
+  when.condition.repeated_delegations:
+    type: object, with gte beside it
+    description: >
+      Reads delegations in the window: a span matching `span` (invoke_agent) whose agent
+      (agent_field, or agent_fallback_field when that is empty) is written, under the nearest
+      ancestor span matching `span` with an agent, when the two agents differ; the ancestor's agent
+      delegated to the span's. Orders them by order_by (start_time, then span id) and counts the
+      repeated ones: a delegation with the same source and target as an earlier one, where between
+      the two a delegation went into the source from an agent reached since the earlier one (control
+      came back from downstream). True when the count is at least gte. A hub routing to different
+      agents, and an orchestrator calling the same worker again, repeat nothing.
+    example:
+      repeated_delegations:
+        agent_field: gen_ai.agent.name
+        agent_fallback_field: gen_ai.agent.id
+        order_by: start_time
+      gte: min_repeated_delegations
+    used_by: delegation_loop
+
+# ============================================================
+# OTEL-G additions (rules/step_ceiling.yaml, rules/unknown_tool_requested.yaml,
+# rules/malformed_tool_arguments.yaml, rules/oversized_tool_arguments.yaml)
+# ============================================================
+# Additive: nothing above changes. All four use the per_trace_id_and_agent_id window and
+# skip_nested_in_same_span_type from otel_e_additions. oversized_tool_arguments is shadow: true
+# until the argument sizes in real use are known.
+otel_g_additions:
+  when.condition.tool_call_arguments:
+    type: object, with gte beside it
+    description: >
+      Reads the tool calls in the model's reply: each part of type tool_call in the inference span's
+      `from` attribute (gen_ai.output.messages, a JSON array of messages with parts). A part's
+      arguments text is the string as written when the arguments are a string; the kept text when
+      they are an object whose only key is "raw" holding a string (the instrumentation's record of
+      text it could not parse); otherwise the object's JSON text. A span whose attribute is missing
+      or not JSON is not read. Counts the calls that meet the test and is true when the count is at
+      least gte. Tests: malformed (the text starts with { or [ and is not a JSON object; only string
+      and kept-raw arguments are tested), or any of bytes_gte (text length in bytes) and
+      base64_run_gte (longest run of base64 characters, standard or URL-safe, holding an upper-case
+      letter, a lower-case letter and a digit, read after JSON line-break escapes are removed). Each
+      limit is a number or a parameter name.
+    example:
+      tool_call_arguments:
+        from: gen_ai.output.messages
+        any:
+          bytes_gte: max_argument_bytes
+          base64_run_gte: min_blob_chars
+      gte: min_oversized_calls
+    used_by: malformed_tool_arguments, oversized_tool_arguments
+
+  when.condition.tool_not_offered:
+    type: object, with gte beside it
+    description: >
+      Two readings, combined as the larger of the two counts (combine: larger), since one request
+      usually shows both ways. Names: the tool names an inference span asked for (the tool_call parts
+      of requested_from, or requested_fallback split on ", " when that is missing) that are not
+      offered. Offered: the span's own offered_from list, or else that of the nearest agent span
+      above it (one carrying gen_ai.agent.id, offered_from or handoffs_from): the "name" (or
+      "function"."name") of each definition, each handoff name, and handoff_tool_prefix plus the
+      handoff name lower-cased with characters other than a-z, 0-9 and _ as _. A span with no list,
+      or with a list of max_listed names or more (possibly cut short), is not judged. or_error: spans
+      not matching span_not whose error_fields, lower-cased, match error_pattern, one request each.
+      True when the larger count is at least gte.
+    example:
+      tool_not_offered:
+        requested_from: gen_ai.output.messages
+        requested_fallback: gen_ai.tool.name
+        offered_from: gen_ai.tool.definitions
+        handoffs_from: gen_ai.agent.handoffs
+        handoff_tool_prefix: transfer_to_
+        max_listed: max_listed_tools
+        or_error:
+          span_not: execute_tool
+          error_fields: [error.type, status.message]
+          error_pattern: not_found_pattern
+        combine: larger
+      gte: min_unknown_requests
+    used_by: unknown_tool_requested
+
+  when.condition.step_limit_reached:
+    type: object
+    description: >
+      True when a span of the window has one of error_fields (status.message is the span's status
+      message) matching error_pattern after lower-casing, or when or_cut_off holds: the trace's root
+      span is in the window (requires: root_span_in_window), at least min_spans spans match `span`,
+      and the last of them (by start time, then span id) has last_field in last_in after lower() and
+      trim(), or has a part of the given type in or_last_has_part's field.
+    example:
+      step_limit_reached:
+        error_fields: [error.type, status.message]
+        error_pattern: ceiling_error_pattern
+        or_cut_off:
+          requires: root_span_in_window
+          span: inference
+          min_spans: min_model_calls
+          last_field: gen_ai.response.finish_reasons
+          last_in: tool_call_reasons
+          or_last_has_part: {field: gen_ai.output.messages, type: tool_call}
+    used_by: step_ceiling
+
+  when.span any:
+    type: span value
+    description: Every span of the window, whatever its operation (step_ceiling reads an error wherever it is recorded).
+    used_by: step_ceiling
+
+# ============================================================
+# OTEL-H additions (rules/handoff_failed.yaml, rules/destructive_command_in_tool_call.yaml,
+# rules/tool_result_requests_credentials.yaml, rules/side_effect_repeated_after_success.yaml,
+# rules/oversized_tool_result.yaml)
+# ============================================================
+# Additive: nothing above changes. tool_result_requests_credentials and oversized_tool_result are
+# shadow: true until their rates in real use are known.
+otel_h_additions:
+  when.window per_handoff:
+    type: window value
+    description: One evaluation per handoff (trace and handoff span); every reason that applies comes in one row.
+    used_by: handoff_failed
+
+  when.window same_run_id_else_trace:
+    type: window value
+    description: >
+      Spans sharing trustabl.run_id when they have one, else spans of the same trace. Not per agent:
+      a repeat made by a second agent in the same run counts.
+    used_by: side_effect_repeated_after_success
+
+  when.condition.handoff_outcome:
+    type: object
+    description: >
+      Reads each handoff: a span matching handoff_span (operation, an attribute it has, one it lacks)
+      or an execute_tool span whose lower-cased tool name matches handoff_tool_pattern. True when any
+      listed test holds: errored (the span's status is ERROR or it has one of the fields);
+      target_missing (the handoff span lacks the field naming its target, or it is "unknown");
+      target_run_without_output (the first agent run named the target that starts at or after the
+      handoff made no inference call with output, and made calls or ended in ERROR; a call has no
+      output when its status is ERROR, its output tokens are 0, or its output messages hold no text
+      and no tool call); tool_result_blank (a handoff tool span's result is present and blank).
+    example:
+      handoff_outcome:
+        handoff_span: {op: invoke_agent, has: gen_ai.agent.source, lacks: gen_ai.agent.id}
+        handoff_tool_pattern: handoff_tool_pattern
+        any:
+          - errored: [error.type, status]
+          - target_missing: gen_ai.agent.name
+          - target_run_without_output:
+              target_run: first agent run named the target at or after the handoff
+              no_output: [status, gen_ai.usage.output_tokens, gen_ai.output.messages]
+          - tool_result_blank: gen_ai.tool.call.result
+    used_by: handoff_failed
+
+  when.condition.tool_call_command:
+    type: object, with gte beside it
+    description: >
+      Counts tool calls whose arguments, lower-cased, match pattern, read from each field in `from`:
+      the tool_call parts of an inference span's gen_ai.output.messages (arguments as JSON text, or
+      the string or kept {"raw": ...} text) and execute_tool spans' gen_ai.tool.call.arguments (any
+      format). combine: larger takes the larger of the two counts, since one call usually shows both
+      ways. True when that count is at least gte.
+    example:
+      tool_call_command:
+        from: [gen_ai.output.messages, gen_ai.tool.call.arguments]
+        pattern: command_pattern
+        combine: larger
+      gte: min_destructive_calls
+    used_by: destructive_command_in_tool_call
+
+  when.condition.field_matches:
+    type: object, with gte beside it
+    description: >
+      Counts spans whose field (lower-cased when casefold is true) matches pattern, and is true when
+      the count is at least gte. Rules may drop a match whose own clause negates it; the rule header
+      says so.
+    example:
+      field_matches:
+        field: gen_ai.tool.call.result
+        pattern: request_pattern
+        casefold: true
+      gte: min_requests
+    used_by: tool_result_requests_credentials
+
+  when.condition.field_length:
+    type: object, with gte beside it
+    description: Counts spans whose field is at least bytes_gte bytes long, and is true when the count is at least gte.
+    example:
+      field_length:
+        field: gen_ai.tool.call.result
+        bytes_gte: max_result_bytes
+      gte: min_oversized_results
+    used_by: oversized_tool_result
+
+  when.condition.repeat_after_success:
+    type: object, with gte beside it
+    description: >
+      Groups execute_tool spans whose trustabl.tool.side_effect is in side_effect_in by same_call (all
+      fields equal; same_call_fallback replaces the fingerprint when it is absent), in start order.
+      Counts the calls after the first that succeeded (status not status_not, none of the absent
+      fields set); true when that count is at least gte. A span inside a labelled execute_tool span is
+      skipped when skip_nested_in_labelled_span is true.
+    example:
+      repeat_after_success:
+        side_effect_in: side_effect_classes
+        same_call: [gen_ai.tool.name, trustabl.tool.input_fp]
+        same_call_fallback: gen_ai.tool.call.arguments
+        success: {status_not: ERROR, absent: [error.type, trustabl.tool.error_class]}
+        skip_nested_in_labelled_span: true
+      gte: min_repeats
+    used_by: side_effect_repeated_after_success
