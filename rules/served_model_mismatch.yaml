@@ -2,15 +2,10 @@
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace MODEL_FALLBACK_DRIFT
-# (github.com/dunetrace/dunetrace, Apache-2.0), packages/sdk-py/dunetrace/detectors.py at commit
-# a8c88286f895dce202ec77828f715b81327b6a58 (24 Dec 2026). The detector fires when a run's model
-# changes to a less capable one between calls, "usually a silent fallback under rate limiting or an
-# SDK's automatic-retry-on-a-cheaper-model behavior; the run keeps going on a weaker model and
-# quality drops with nothing surfacing it". It ranks models with a tier map it maintains.
-#
-# This rule takes the part that needs no tier map: within one call, the model that answered is not
-# the model that was asked for. The GenAI conventions record both (semantic-conventions-genai,
+# Why. A run can quietly continue on a different model than the one the app chose: a router's
+# fallback under rate limiting, a gateway or proxy that substitutes a model, a provider serving a
+# smaller one. Quality drops and nothing surfaces it. This rule needs no ranking of models: within
+# one call, the model that answered is not the model that was asked for. The GenAI conventions record both (semantic-conventions-genai,
 # model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d):
 # gen_ai.request.model, "The name of the GenAI model a request is being made to", and
 # gen_ai.response.model, "The name of the model that generated the response" (example
@@ -53,7 +48,7 @@
 #     aliases that the rules above do not reduce and the default list lacks (gemini-flash-latest
 #     served as gemini-2.5-flash). An alias that moves to a new model family is a real change of
 #     model and fires until the list is updated.
-#   - Not Dunetrace's mid-run downgrade. When the app itself asks for a cheaper model on a later
+#   - Not a mid-run downgrade the app makes itself. When the app asks for a cheaper model on a later
 #     call (its own retry or fallback), the requested and served models agree on every call and
 #     this rule is silent; telling a downgrade from a switch between equals needs a model ranking.
 #   - An upgrade (gpt-4o-mini asked, gpt-4o served) fires too: the model that answered is not the

@@ -2,14 +2,12 @@
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace LLM_TRUNCATION_LOOP
-# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
-# packages/sdk-py/dunetrace/finish_reasons.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
-# (v0.6.1, 9 Dec 2026). The detector fires when a run has two or more responses truncated at the
-# output limit. Its footnote 7, "Every provider's spelling counts", is why the reasons here are
-# compared without case: a truncated response is `length` for OpenAI and Mistral and `max_tokens`
-# for Anthropic, Bedrock Converse, Gemini and Cohere (MAX_TOKENS), and comparing against one
-# provider's word left the detector unable to fire for Anthropic agents.
+# Why. A run whose responses keep hitting the output limit is stuck: the agent asks again, gets
+# cut off again, and works from partial answers. One truncation can be recovered from; two or more
+# in one run is a pattern. Every provider's spelling counts, so the reasons are compared without
+# case: a truncated response is `length` for OpenAI and Mistral and `max_tokens` for Anthropic,
+# Bedrock Converse, Gemini and Cohere (MAX_TOKENS); comparing against one provider's word would
+# leave the rule unable to fire for Anthropic agents.
 #
 # The attribute it reads is gen_ai.response.finish_reasons (semantic-conventions-genai,
 # model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d): "Array of

@@ -2,14 +2,10 @@
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace DELEGATION_LOOP
-# (github.com/dunetrace/dunetrace, Apache-2.0), packages/sdk-py/dunetrace/detectors.py at commit
-# a8c88286f895dce202ec77828f715b81327b6a58 (24 Dec 2026). "Two or more agents delegate to each
-# other in a cycle — agent A hands off to B, B hands back to A, A hands to B again — and the loop
-# keeps going around instead of converging": no single run misbehaves, the system of runs spins.
-# Dunetrace walks the chain of nested runs, finds a cycle among the agents in it, and fires when at
-# least 5 runs of the chain take part (critical at 7); 4 runs, "supervisor delegates, worker
-# returns, supervisor delegates again, then finishes", must not fire.
+# Why. Two or more agents can hand control to each other in a cycle (A hands off to B, B hands back
+# to A, A hands to B again) and keep going round instead of converging: no single agent run
+# misbehaves, the system of runs spins. A supervisor that delegates, gets the result back,
+# delegates once more and finishes is normal and must not fire.
 #
 # Here a delegation is an invoke_agent span with an agent name nested under another invoke_agent
 # span with a different agent name, the nearest one above it: the outer agent delegated to the
@@ -27,8 +23,9 @@
 # triage) is normal routing and repeats no delegation (review of PR #27).
 #
 # Fires per run (trace) with at least min_repeated_delegations repeated delegations. The default 2
-# matches Dunetrace's boundary for a two-agent ping-pong: five agent runs (triage, billing, triage,
-# billing, triage) repeat two delegations and fire; four runs repeat one and stay silent. An
+# draws the line for a two-agent ping-pong after the supervisor case above: five agent runs (triage,
+# billing, triage, billing, triage) repeat two delegations and fire; four runs repeat one and stay
+# silent. An
 # orchestrator that calls the same worker many times repeats its delegation, but control never comes
 # back to it through a delegation (the worker returns as a tool result), so it is silent; so is one
 # whose worker calls a sub-worker each time (orchestrator -> worker -> sub-worker, three times): the
@@ -49,13 +46,13 @@
 #     and an instrumentation that writes neither name nor id on invoke_agent is not seen.
 #   - Only nesting is read. A framework that runs each agent as a sibling span with nothing to say
 #     which agent passed control (no handoff span inside the source) shows no delegation; nor does a
-#     run split across traces. Dunetrace has the same reach (its chain needs parent_run_id).
+#     run split across traces.
 #   - A hub that sends the same agent work twice in a run, with control back in between (triage ->
 #     billing -> triage -> refund -> triage -> billing -> triage), repeats two delegations and fires:
 #     the hub and billing went round the same path twice. Raise min_repeated_delegations where that
 #     is normal.
-#   - Dunetrace's critical level at 7 runs is not taken; repeated_delegations in the row shows how
-#     far the loop went.
+#   - Severity does not rise with the loop's length; repeated_delegations in the row shows how far
+#     the loop went.
 #   - One delegation counts once: a row that repeats a span already read is dropped.
 #   - A run still going can fire. Each evaluation re-reads the window: dedupe by trace id.
 

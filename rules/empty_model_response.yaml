@@ -2,15 +2,12 @@
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace EMPTY_LLM_RESPONSE
-# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
-# packages/sdk-py/dunetrace/finish_reasons.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
-# (v0.6.1, 9 Dec 2026). The detector fires when a model call ended with a normal stop and returned
-# nothing; it treats an unreadable finish reason as not a stop, after a client wrapper produced a
-# fabricated empty "stop" on every run. Its footnote 7, "Every provider's spelling counts", is why
-# the reasons here are compared without case: a normal stop is `stop` for OpenAI, Mistral and
-# Gemini (STOP), `end_turn` or `stop_sequence` for Anthropic and Bedrock Converse, and `complete`
-# for Cohere.
+# Why. A model call that ended with a normal stop and returned nothing gives the agent nothing to
+# act on, yet nothing errored. An unreadable finish reason is treated as not a stop, so a client
+# wrapper that reports an empty "stop" by default does not fire on every run. Every provider's
+# spelling counts, so the reasons are compared without case: a normal stop is `stop` for OpenAI,
+# Mistral and Gemini (STOP), `end_turn` or `stop_sequence` for Anthropic and Bedrock Converse, and
+# `complete` for Cohere.
 #
 # The attributes it reads are in semantic-conventions-genai, model/gen-ai/registry.yaml at commit
 # 56cac97c800e7b669d0328098cf036583083690d: gen_ai.response.finish_reasons ("Array of reasons the

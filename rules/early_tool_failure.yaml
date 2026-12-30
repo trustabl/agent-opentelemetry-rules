@@ -2,14 +2,11 @@
 #
 # Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
 #
-# Source (idea only, no code or rule text copied): Dunetrace FIRST_STEP_FAILURE
-# (github.com/dunetrace/dunetrace, Apache-2.0), docs/detectors.md and
-# packages/sdk-py/dunetrace/detectors.py at commit 5c20ac6d1dd9b81fe733ca70246468583421f4e2
-# (v0.6.1, 9 Dec 2026). The detector fires on an error, an empty model response or a tool failure at
-# step 2 or earlier: early failures point to setup faults (malformed input, missing parameters, auth
-# failures on the first tool call) rather than to the loop. Debug the setup, not the agent.
+# Why. A failure at the very start of a run points to a setup fault (malformed input, missing
+# parameters, an auth failure on the first tool call) rather than to the agent's reasoning: debug the
+# setup, not the agent.
 #
-# Of its three triggers this rule takes the tool failure. The empty early response is
+# This rule takes a failed early tool call. The empty early response is
 # empty_model_response's (which fires at any step); a run that errored by step 2 needs a step count
 # that standard spans do not carry.
 #
