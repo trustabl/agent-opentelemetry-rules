@@ -81,7 +81,7 @@ for i in (1, 2, 3):
 # 5 calls were read (x at 1-3, last 5 = steps 2-6 hold x twice); window 1-5 holds it three times.
 for i, fp in enumerate(["x", "x", "x", "a", "b", "c"], 1):
     tool("tl_window_out", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
-# Dunetrace v0.6.1's example: eight identical calls, then five other calls (13 calls). Fires.
+# A loop the agent broke out of: eight identical calls, then five other calls (13 calls). Fires.
 for i, fp in enumerate(["x"] * 8 + ["a", "b", "c", "d", "e"], 1):
     tool("tl_broke_out", step_index=str(i), tool__input_fp=fp, tool__side_effect="write")
 # A clean run: 13 different calls. Silent.
