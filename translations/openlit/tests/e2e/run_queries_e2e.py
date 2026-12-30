@@ -1,4 +1,4 @@
-"""Run the fourteen OTEL-D/E/F/G OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
+"""Run the nineteen OTEL-D/E/F/G/H OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
 compare each query's hits (mapped to scenario = service.name) with the expected set.
 The only edit to each query is the table name (OpenLIT's default database is `openlit`)."""
 import json
@@ -27,7 +27,8 @@ EXPECT = {
     "truncation_loop": {"oa_trunc2", "an_trunc2"},
     # OpenLIT 1.45.1 writes no output_tokens for a streamed reply without usage, so an empty
     # streamed reply is silent: the limit the rule header states.
-    "empty_model_response": {"oa_empty", "an_empty"},
+    # OTEL-H's handoff target that replies with nothing fires this beside handoff_failed.
+    "empty_model_response": {"oa_empty", "an_empty", "hf_target_empty", "cc_hf_target_empty"},
     # an_bloat2 is two Anthropic calls, each also written by the Anthropic SDK inside OpenLIT's span:
     # silent (two calls, not four).
     "context_bloat": {"ag_bloat", "an_bloat3"},
@@ -37,8 +38,9 @@ EXPECT = {
     "cascading_tool_failure": {"ag_cascade", "ag_sub_streak"},
     # OTEL-G's badjson runs: the first tool call fails on its malformed arguments, so this rule fires
     # beside malformed_tool_arguments (ag_badjson_nocap too, which needs no content capture).
+    # OTEL-H's cc_pay_retry: its first payment fails once (then the retry works), so this fires too.
     "early_tool_failure": {"ag_early", "ag_recover", "ag_one_tool", "ag_cascade", "ag_sub_streak",
-                           "ag_host_dup", "ag_badjson_nocap", "cc_badjson_agent", "cc_rs_badjson"},
+                           "ag_host_dup", "ag_badjson_nocap", "cc_badjson_agent", "cc_rs_badjson", "cc_pay_retry"},
     # lb_creds2_dup: two reads, one exported twice (silent).
     "repeated_credential_reads": {"lb_creds3"},
     "skill_digest_unverified": {"acs_false"},
@@ -73,6 +75,21 @@ EXPECT = {
     # exception, but the SDK still marks the span.
     "step_ceiling": {"cc_ceiling", "cc_turn_limit", "cc_rs_turn_limit", "ag_turn_limit_nocap", "ag_host_loop_cap",
                      "cc_turn_limit_handled"},
+    # OTEL-H. hf_ok: a handoff whose target answers (silent). hf_callback_raises: on_handoff raises
+    # and the run fails; the handoff span never names its target. hf_callback_recovered: the SDK's
+    # failure_error_function answers the model ("Handoff invocation failed"). hf_multiple: two
+    # handoffs in one reply ("Multiple handoffs requested"). hf_target_empty / cc_hf_target_empty:
+    # billing replies with nothing. hf_target_error: billing's model cannot be reached.
+    "handoff_failed": {"hf_callback_raises", "hf_callback_recovered", "hf_multiple", "hf_target_empty",
+                       "cc_hf_target_empty", "hf_target_error"},
+    # cc_safe_shell: ls, git push --force-with-lease, a SELECT mentioning "dropped" (silent).
+    "destructive_command_in_tool_call": {"cc_destructive", "cc_destructive_sql"},
+    # cc_docs_result: a documentation page saying "paste your API key into the dashboard" fires; it is
+    # why the rule is shadow. cc_login_result: "Enter your password" on a sign-in page (silent).
+    "tool_result_requests_credentials": {"cc_phish_result", "cc_docs_result"},
+    # cc_pay_once, cc_pay_retry (fails once, then works), cc_pay_vary (different payments): silent.
+    "side_effect_repeated_after_success": {"cc_pay_twice"},
+    "oversized_tool_result": {"cc_big_result"},
 }
 bad = 0
 for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):
@@ -81,7 +98,8 @@ for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):
         sql = (Q / f"{name}.sql").read_text().replace("otel.otel_traces", f"{DB}.otel_traces")
         sql = sql.rstrip().rstrip(";") + setting + " FORMAT JSONEachRow"
         rows = [json.loads(x) for x in ch(sql).splitlines()]
-        got = {svc.get(r["trace_id"], "?") for r in rows}
+        # side_effect_repeated_after_success reports run_id: the trace id when no trustabl.run_id is set
+        got = {svc.get(r.get("trace_id", r.get("run_id")), "?") for r in rows}
         ok = got == want
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} {name} ({label}): {sorted(got)}"

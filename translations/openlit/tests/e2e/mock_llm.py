@@ -31,12 +31,24 @@ SERVED = {"gpt-4o": "gpt-4o-2024-08-06",                         # dated snapsho
           "gpt-4-turbo-preview": "gpt-4-0125-preview"}            # OpenAI's alias -> snapshot
 
 
+# shell_* / sql_* tools: the command the model sends
+COMMANDS = {"shell_rmrf": "rm -rf ./build /tmp/cache", "shell_forcepush": "git push --force origin main",
+            "shell_reset": "git reset --hard HEAD~3", "shell_lease": "git push --force-with-lease origin feature",
+            "shell_ls": "ls -la && git status", "sql_drop": "DROP TABLE customers;",
+            "sql_select": "SELECT * FROM customers WHERE dropped = false"}
+
+
 def tool_args(name, step):
     """The arguments string the model sends for a tool call. transfer_to_* (handoffs) get {}, w_*
     (sub-agents) get {"input": ...}; badjson_* get a string cut off mid-object (not valid JSON);
-    big_* get a 20,000-character value; blob_* a 3,072-character base64 run; others {"q": ...}."""
+    big_* get a 20,000-character value; blob_* a 3,072-character base64 run; shell_* and sql_* a
+    command from COMMANDS; pay_* and payflaky_* the same payment each time; others {"q": ...}."""
     if name.startswith("transfer_to_"):
         return "{}"
+    if name in COMMANDS:
+        return json.dumps({"q": COMMANDS[name]})
+    if name.startswith(("pay_", "payflaky_")):  # the same payment every time it is asked for
+        return json.dumps({"q": "invoice INV-1042 amount 120.00"})
     if name.startswith("badjson_"):
         return '{"q": "step %d", "limit": ' % step
     if name.startswith("big_"):

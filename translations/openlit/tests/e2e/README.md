@@ -1,7 +1,7 @@
 # End-to-end test against a real OpenLIT ingest path
 
 The chdb runners in `..` insert synthetic rows straight into the `otel_traces` table. This directory
-instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-G queries on
+instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-H queries on
 what OpenLIT stored:
 
 ```
@@ -16,7 +16,7 @@ OpenLIT otlp-receiver (src/otlp-receiver, built from source)
 ClickHouse 24.4.1 (the version OpenLIT's docker-compose pins), database `openlit`
         |
         v
-run_queries_e2e.py: the fourteen queries, table name changed to openlit.otel_traces, default and
+run_queries_e2e.py: the nineteen queries, table name changed to openlit.otel_traces, default and
 old analyzer; each hit is mapped back to its scenario by service.name
 ```
 
@@ -43,10 +43,17 @@ It is not part of `run_all.py`: it needs the three services running.
 | `unknown_tool_requested` | the model asking for `ghost_lookup`, which the agent does not have (Chat Completions, Responses API, with the SDK returning the error to the model, and with content capture off); on the Responses API beside a known tool, where OpenLIT keeps only the known call | a handoff's `transfer_to_billing`; a clean run; a raw chat call (OpenLIT puts the offered list in a log event, not on the span, so there is nothing to compare with) |
 | `malformed_tool_arguments` | arguments cut off mid-object, in an agent run (Chat Completions and Responses API) and a raw chat call | the same run with content capture off; well-formed runs |
 | `oversized_tool_arguments` (shadow) | a 20,000-character argument; a 3,072-character base64 argument (Chat Completions and Responses API) | ordinary arguments |
+| `handoff_failed` | OpenAI Agents SDK handoffs whose on_handoff callback raises (with and without a failure_error_function), two handoffs asked for at once, a target that replies with nothing (content capture on and off), a target whose model cannot be reached | a handoff whose target answers; the earlier handoff scenarios |
+| `destructive_command_in_tool_call` | `rm -rf` and `git push --force` from a shell tool; `DROP TABLE` from a SQL tool | `ls`, `git push --force-with-lease`, a SELECT that mentions "dropped" |
+| `tool_result_requests_credentials` (shadow) | a tool result asking for the API key and `.env` file; a documentation page saying "paste your API key" (why it is shadow) | a sign-in page ("Enter your password") |
+| `side_effect_repeated_after_success` | a labelled payment made twice with the same input | one payment; a payment that fails once and is retried; two different payments |
+| `oversized_tool_result` (shadow) | a 43,220-character export | ordinary results |
 
 `cc_*` scenarios run with OpenLIT's content capture on (its default), the others with it off. The
 badjson runs also fire `early_tool_failure` (their first tool call fails), and the max-turns runs
-fire the shadow `tool_thrashing` (they alternate two tools): the expected sets include them.
+fire the shadow `tool_thrashing` (they alternate two tools). In OTEL-H, a handoff target that replies
+with nothing also fires `empty_model_response`, and the payment that fails once fires
+`early_tool_failure`. The expected sets include them.
 
 Tool spans for the three tool rules come from OpenLIT's OpenAI Agents instrumentation (failed tools
 carry `error.type = "Error running tool (non-fatal)"`). The credential and skill spans are made by
@@ -68,6 +75,14 @@ the host with the OpenTelemetry SDK, as an app would.
 Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
 
 ## Last run
+
+30 Dec 2026, with OTEL-H: the same versions, 87 scenarios. All nineteen queries hit exactly their
+expected scenarios with both analyzers. What the stored data showed: OpenLIT marks a handoff span
+with `gen_ai.agent.source` and no agent id; a handoff that fails before choosing a target is named
+`invoke_agent unknown` with no `gen_ai.agent.name`, and is marked ERROR only when the SDK's
+failure_error_function answers the model. A target whose model cannot be reached leaves a chat span
+in ERROR with no usage. With content capture on, tool arguments and results are on the execute_tool
+span; labels set on the current span from inside a tool land on OpenLIT's execute_tool span.
 
 29 Dec 2026, with OTEL-G: the same versions, 69 scenarios. All fourteen queries hit exactly their
 expected scenarios with both analyzers. What the stored data showed: with content capture on,
