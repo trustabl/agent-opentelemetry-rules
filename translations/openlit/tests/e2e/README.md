@@ -1,7 +1,7 @@
 # End-to-end test against a real OpenLIT ingest path
 
 The chdb runners in `..` insert synthetic rows straight into the `otel_traces` table. This directory
-instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-J queries on
+instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-K queries on
 what OpenLIT stored:
 
 ```
@@ -16,7 +16,7 @@ OpenLIT otlp-receiver (src/otlp-receiver, built from source)
 ClickHouse 24.4.1 (the version OpenLIT's docker-compose pins), database `openlit`
         |
         v
-run_queries_e2e.py: the twenty-five queries, table name changed to openlit.otel_traces, default and
+run_queries_e2e.py: the twenty-eight queries, table name changed to openlit.otel_traces, default and
 old analyzer; each hit is mapped back to its scenario by service.name
 ```
 
@@ -53,6 +53,9 @@ It is not part of `run_all.py`: it needs the three services running.
 | `next_page_not_fetched` (shadow) | a list returning `has_more: true`, then an answer | page 2 fetched; an answer saying "the first 20 records; more are available"; `has_more: false` |
 | `repeated_filtered_responses` | two OpenAI replies finishing `content_filter`; two Claude replies with `stop_reason` `refusal` (each also written by the Anthropic SDK's span: counted once) | one filtered reply |
 | `repeated_model_call_failures` | two 429 rate limits (and the same with a third call that works); two 429s for an exhausted quota (class quota); two Anthropic 529s (OverloadedError) | one failure; 429s that the OpenAI SDK's own retry recovers (the call succeeds) |
+| `run_usage_over_limit` | 1.2M tokens of gpt-4o in one run (token limit); 700,000 tokens of Claude Opus 4 at OpenLIT's price, over 10 USD (cost limit; each call also written by the Anthropic SDK's span: counted once, so the token limit is not reached) | 800,000 tokens; 600,000 Anthropic tokens that would pass the limit if the SDK's inner spans were added |
+| `slow_tool_or_run` (limits lowered to 1.5 s a call and 5 s a run) | a 2 s tool call, alone and also written by the app's own tool span (one finding); a run of eight 0.8 s calls (the run, not the calls) | a 2 s tool given its own 5 s limit; every other scenario |
+| `tool_call_volume_high` | 32 different tool calls in one agent run, with content capture on and off (off: no arguments recorded, each call distinct) | 32 identical calls; 26 calls; 30 calls stopped by `max_turns` |
 | `side_effect_retried_after_unknown_outcome` | a labelled payment that times out once and is retried, with the timeout labelled (`trustabl.tool.error_class`) or recorded by the app's own tool span (`error.type` TimeoutError) | a read-labelled payment lookup between; a retry with an idempotency key; a payment whose failure OpenLIT records only as "Error running tool (non-fatal)" |
 
 `cc_*` scenarios run with OpenLIT's content capture on (its default), the others with it off. The
@@ -60,7 +63,9 @@ badjson runs also fire `early_tool_failure` (their first tool call fails), and t
 fire the shadow `tool_thrashing` (they alternate two tools). In OTEL-H, a handoff target that replies
 with nothing also fires `empty_model_response`, and the payment that fails once fires
 `early_tool_failure`; in OTEL-I so do the payments that time out once. The expected sets include
-them. `mcp_server.py` is the MCP server the MCP scenarios start (MCP Python SDK 2.x).
+them. `run_queries_e2e.py` lowers `slow_tool_or_run`'s limits on its WITH line (OVERRIDE) so the
+slow scenarios take seconds, and checks which limit or kind each OTEL-K hit names (DETAIL).
+`mcp_server.py` is the MCP server the MCP scenarios start (MCP Python SDK 2.x).
 
 Tool spans for the three tool rules come from OpenLIT's OpenAI Agents instrumentation (failed tools
 carry `error.type = "Error running tool (non-fatal)"`). The credential and skill spans are made by
@@ -76,12 +81,23 @@ the host with the OpenTelemetry SDK, as an app would.
 3. `pip install openlit openai anthropic openai-agents mcp` and the labels SDK
    (`pip install ../agent-reliability-otel-labels/python`).
 4. `python mock_llm.py 8765 &`, then `for s in $(python scenario.py --list); do python scenario.py $s; done`.
+   The queries read the last 10 minutes, so every scenario must run within that: running them three
+   at a time (`python scenario.py --list | tr ' ' '\n' | xargs -P 3 -I{} python scenario.py {}`)
+   takes about 4 minutes.
 5. `python run_queries_e2e.py` (exit 0 when every query hits exactly its expected scenarios;
    `-v` prints the rows).
 
 Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
 
 ## Last run
+
+1 Jan 2027, with OTEL-K: the same versions, 123 scenarios, run three at a time. All twenty-eight
+queries hit exactly their expected scenarios with both analyzers. What the stored data showed:
+OpenLIT writes token counts and its cost estimate on its chat span only (agent spans carry none);
+the Anthropic SDK's own span inside it repeats the tokens without a cost; the cost is OpenLIT's price
+for the requested model (Claude Opus 4 at 15 USD a million input tokens; the mock's made-up model
+names cost 0). With content capture off, execute_tool spans carry no arguments. The OpenAI Agents
+SDK's run root is an `invoke_workflow` span, and its duration covers the whole run.
 
 1 Jan 2027, with OTEL-J: the same versions, 112 scenarios. All twenty-five queries hit exactly their
 expected scenarios with both analyzers. What the stored data showed: OpenLIT writes the provider's

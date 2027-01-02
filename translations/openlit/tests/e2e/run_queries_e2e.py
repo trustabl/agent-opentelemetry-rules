@@ -1,6 +1,7 @@
-"""Run the twenty-five OTEL-D/E/F/G/H/I/J OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
-compare each query's hits (mapped to scenario = service.name) with the expected set.
-The only edit to each query is the table name (OpenLIT's default database is `openlit`)."""
+"""Run the twenty-eight OTEL-D/E/F/G/H/I/J/K OpenLIT queries against the real pipeline's ClickHouse 24.4 server
+and compare each query's hits (mapped to scenario = service.name) with the expected set.
+The only edit to each query is the table name (OpenLIT's default database is `openlit`), except the
+WITH-line values in OVERRIDE (slow_tool_or_run's limits, lowered to seconds so a test run stays short)."""
 import json
 import os
 import sys
@@ -114,17 +115,57 @@ EXPECT = {
     # oa_429x1: one failure (silent). oa_429_sdk_retried: the SDK's own retry recovers each 429, so the
     # call succeeds and nothing failed is recorded (silent).
     "repeated_model_call_failures": {"oa_429x2", "oa_429_recovered", "oa_quota2", "an_529x2"},
+    # OTEL-K. us_tokens: 1.2M tokens of gpt-4o (about 3 USD); us_cost: 700,000 tokens of Claude Opus 4 at
+    # OpenLIT's price, over 10 USD, each call also written by the Anthropic SDK's own span (counted
+    # once, so tokens stay under the limit). us_under: 800,000 tokens; us_an_nested: 600,000 tokens that
+    # would pass the limit if the SDK's inner spans were added (both silent).
+    "run_usage_over_limit": {"us_tokens", "us_cost"},
+    # Limits lowered by OVERRIDE: 1.5 s a tool call, 5 s a run, slowok_export allowed 5 s. sl_tool_host:
+    # the app's own span inside OpenLIT's, one call. sl_tool_allowed: 2 s under its own limit (silent).
+    # sl_run: eight 0.8 s calls, none slow, the run over 5 s.
+    "slow_tool_or_run": {"sl_tool", "sl_tool_host", "sl_run"},
+    # cc_vol_same: 32 identical calls (silent: the repeat rules'); cc_long_ok: 26 (silent); cc_ceiling:
+    # 30 calls, stopped by max_turns (silent: step_ceiling's). ag_vol_nocap: content capture off, no
+    # arguments recorded, each call distinct.
+    "tool_call_volume_high": {"cc_vol_many", "ag_vol_nocap"},
+}
+OVERRIDE = {
+    "slow_tool_or_run": [
+        ("60 AS max_tool_seconds", "1.5 AS max_tool_seconds"),
+        ("600 AS max_run_seconds", "5 AS max_run_seconds"),
+        ("CAST([], 'Array(Tuple(String, Float64))') AS tool_max_seconds",
+         "CAST([('slowok_export', 5)], 'Array(Tuple(String, Float64))') AS tool_max_seconds"),
+    ],
+}
+# per scenario, the values of one column in each hit, sorted (every trace of that scenario must match)
+DETAIL = {
+    "run_usage_over_limit": ("over", {"us_tokens": [["tokens"]], "us_cost": [["cost"]]}),
+    "slow_tool_or_run": ("kind", {"sl_tool": ["tool"], "sl_tool_host": ["tool"], "sl_run": ["run"]}),
+    "tool_call_volume_high": ("distinct_calls", {"cc_vol_many": ["32"], "ag_vol_nocap": ["32"]}),
 }
 bad = 0
 for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):
     label = "old analyzer" if setting else "default analyzer"
     for name, want in EXPECT.items():
         sql = (Q / f"{name}.sql").read_text().replace("otel.otel_traces", f"{DB}.otel_traces")
+        for old, new in OVERRIDE.get(name, []):
+            assert old in sql, f"{name}: '{old}' not in the query"
+            sql = sql.replace(old, new)
         sql = sql.rstrip().rstrip(";") + setting + " FORMAT JSONEachRow"
         rows = [json.loads(x) for x in ch(sql).splitlines()]
         # side_effect_repeated_after_success reports run_id: the trace id when no trustabl.run_id is set
         got = {svc.get(r.get("trace_id", r.get("run_id")), "?") for r in rows}
         ok = got == want
+        if name in DETAIL:
+            col, wanted = DETAIL[name]
+            per_trace = {}
+            for r in rows:
+                per_trace.setdefault(r["trace_id"], []).append(r[col])
+            for t, vals in per_trace.items():
+                scen = svc.get(t, "?")
+                if scen in wanted and sorted(vals, key=str) != wanted[scen]:
+                    ok = False
+                    print(f"  {scen} {t}: {col} = {sorted(vals, key=str)}, expected {wanted[scen]}")
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} {name} ({label}): {sorted(got)}"
               + ("" if ok else f"  expected {sorted(want)}"))

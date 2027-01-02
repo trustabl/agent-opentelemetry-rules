@@ -6,6 +6,7 @@ Spans go to OpenLIT's otlp-receiver on http://127.0.0.1:4318 through openlit.ini
 import asyncio
 import os
 import sys
+import time
 
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 os.environ.setdefault("ANTHROPIC_API_KEY", "test-not-real")
@@ -56,6 +57,24 @@ def calls_tolerating_errors(models, provider="openai", retries=0, tag=""):
                 print(f"call failed: {type(e).__name__}")
 
 
+def token_calls(provider, model, tokens):
+    """Normal replies from a real model name, each reporting the input tokens asked for (the mock reads
+    a [tokens=N] marker), so OpenLIT prices them: one run (OTEL-K)."""
+    if provider == "openai":
+        from openai import OpenAI
+        c = OpenAI(base_url=MOCK)
+        do = lambda n: c.chat.completions.create(model=model, max_tokens=64,
+                                                 messages=[{"role": "user", "content": f"hi [tokens={n}]"}])
+    else:
+        from anthropic import Anthropic
+        c = Anthropic(base_url=MOCK.removesuffix("/v1"))
+        do = lambda n: c.messages.create(model=model, max_tokens=64,
+                                         messages=[{"role": "user", "content": f"hi [tokens={n}]"}])
+    with tracer.start_as_current_span("invoke_agent e2e", attributes={"gen_ai.operation.name": "invoke_agent"}):
+        for n in tokens:
+            do(n)
+
+
 def anthropic_calls(models):
     from anthropic import Anthropic
     c = Anthropic(base_url=MOCK.removesuffix("/v1"))
@@ -82,7 +101,7 @@ TOOL_RESULTS = {
 
 
 def make_tool(name, host_span=False):
-    """A function tool; _fail tools raise. host_span: the tool body also records the call in its own
+    """A function tool; _fail tools raise; slow_* and slowok_* take 2 s, nap_* 0.8 s. host_span: the tool body also records the call in its own
     execute_tool span, as an app with its own tracing decorator would, so the call is recorded twice
     (the host's span inside OpenLIT's)."""
     from agents import function_tool
@@ -92,6 +111,10 @@ def make_tool(name, host_span=False):
     def fn(q: str) -> str:
         def body():
             calls.append(q)
+            if name.startswith(("slow_", "slowok_")):
+                time.sleep(2.0)
+            elif name.startswith("nap_"):
+                time.sleep(0.8)
             if name.endswith("_fail"):
                 raise RuntimeError(f"{name} upstream unavailable")
             if name.startswith("paystatus"):  # a lookup of the payment: labelled read
@@ -422,6 +445,19 @@ S = {
     "an_529x2": lambda: calls_tolerating_errors(["claude-529", "claude-529"], provider="anthropic"),
     "oa_429x1": lambda: calls_tolerating_errors(["mock-429", "mock-ok"]),
     "oa_429_sdk_retried": lambda: calls_tolerating_errors(["mock-429once", "mock-429once"], retries=2),
+    # OTEL-K: usage over a limit (us_), slow tool calls and runs (sl_; the e2e runner lowers the
+    # limits to seconds), many different tool calls
+    "us_tokens": lambda: token_calls("openai", "gpt-4o", [600000, 600000]),
+    "us_cost": lambda: token_calls("anthropic", "claude-opus-4-0", [350000, 350000]),
+    "us_under": lambda: token_calls("openai", "gpt-4o", [400000, 400000]),
+    "us_an_nested": lambda: token_calls("anthropic", "claude-sonnet-4-5", [300000, 300000]),
+    "sl_tool": lambda: agent_run(["slow_export"]),
+    "sl_tool_host": lambda: agent_run(["slow_export"], host_span=True),
+    "sl_tool_allowed": lambda: agent_run(["slowok_export"]),
+    "sl_run": lambda: agent_run(["nap_step"] * 8),
+    "cc_vol_many": lambda: agent_run(["search_ok"] * 32, max_turns=40),
+    "cc_vol_same": lambda: agent_run(["same_lookup"] * 32, max_turns=40),
+    "ag_vol_nocap": lambda: agent_run(["search_ok"] * 32, max_turns=40),
     # OTEL-I: soft tool failures, empty results, next pages, retries after a timeout
     "cc_soft_fail": lambda: agent_run(["softfail_refund"]),
     "cc_soft_text": lambda: agent_run(["errtext_lookup"]),

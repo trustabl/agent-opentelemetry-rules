@@ -17,10 +17,12 @@ OpenAI errors: mock-429 (rate limit), mock-quota (429, insufficient_quota), mock
 time each process asks, then a normal reply: the SDK's own retry recovers); mock-filter finishes with
 content_filter.
 SERVED maps a requested model to the model the reply names (a dated snapshot, or a substitute), for
-both APIs: a normal reply.
+both APIs: a normal reply. A user message containing [tokens=N] makes that normal reply report N input
+tokens (OTEL-K), so OpenLIT prices a real model name at that size.
 """
 import base64
 import json
+import re
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,12 +50,19 @@ FINAL = {"nf": "I couldn't find any matching orders.",
          "partial": "Here are the first 20 records; more are available."}
 
 
+def marked_tokens(body, default):
+    """N from a "[tokens=N]" marker in the request's messages, else default."""
+    found = re.search(r"\[tokens=(\d+)\]", json.dumps(body.get("messages", [])))
+    return int(found.group(1)) if found else default
+
+
 def tool_args(name, step):
     """The arguments string the model sends for a tool call. transfer_to_* (handoffs) get {}, w_*
     (sub-agents) get {"input": ...}; badjson_* get a string cut off mid-object (not valid JSON);
     big_* get a 20,000-character value; blob_* a 3,072-character base64 run; shell_* and sql_* a
     command from COMMANDS; pay_*, payflaky_*, paytimeout_*, payhost_* and paystatus_* the same payment
-    each time, payidem_* with an idempotency key; others (payvary_* too) {"q": ...}."""
+    each time, payidem_* with an idempotency key; same_* the same {"q": "same"} every time; others
+    (payvary_* too) {"q": ...}."""
     if name.startswith("transfer_to_"):
         return "{}"
     if name in COMMANDS:
@@ -62,6 +71,8 @@ def tool_args(name, step):
         return json.dumps({"q": "invoice INV-1042 amount 120.00", "idempotency_key": "inv-1042-1"})
     if name.startswith(("pay_", "payflaky_", "paytimeout_", "payhost_", "paystatus_")):  # the same payment each time
         return json.dumps({"q": "invoice INV-1042 amount 120.00"})
+    if name.startswith("same_"):  # the same call every time
+        return json.dumps({"q": "same"})
     if name.startswith("badjson_"):
         return '{"q": "step %d", "limit": ' % step
     if name.startswith("big_"):
@@ -122,7 +133,7 @@ class H(BaseHTTPRequestHandler):
             return self.send({"error": {"message": "You exceeded your current quota", "type": "insufficient_quota",
                                         "code": "insufficient_quota"}}, 429)
         if model in SERVED:
-            return self.send(completion(SERVED[model], "Done.", "stop", 120, 3))
+            return self.send(completion(SERVED[model], "Done.", "stop", marked_tokens(body, 120), 3))
         if model.startswith("agent"):
             head, plan = model.split(":", 1)
             plan = [step.split("+") for step in plan.split(",")] if plan else []
@@ -195,7 +206,7 @@ class H(BaseHTTPRequestHandler):
         if model.startswith("claude-tokens-"):
             prompt, model_kind = int(model.rsplit("-", 1)[1]), "claude-ok"
         elif model in SERVED:
-            model_kind, model = "claude-ok", SERVED[model]
+            model_kind, model, prompt = "claude-ok", SERVED[model], marked_tokens(body, prompt)
         else:
             model_kind = model
         stop, content, out = {"claude-length": ("max_tokens", "The plan is: first", 64),
