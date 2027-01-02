@@ -1,11 +1,13 @@
--- trustabl.empty_tool_result_answered -> OpenLIT / ClickHouse   (SHADOW)
+-- trustabl.empty_tool_result_answered -> OpenLIT / ClickHouse
 --
--- Rule source: ../../rules/empty_tool_result_answered.yaml
+-- Rule source: ../../rules/empty_tool_result_answered.yaml (shadow: record without alerting)
 -- Standard OpenTelemetry names: gen_ai.tool.name, gen_ai.tool.call.result, error.type,
 --   gen_ai.response.finish_reasons, gen_ai.output.messages, gen_ai.operation.name, the span status.
 --   Labels: trustabl.tool.error_class, trustabl.tool.side_effect, trustabl.exit_reason
 --   (attribute-profile.yaml), read when present.
--- SHADOW: an empty result is often the true answer ("no orders match"). The rule stays silent when the
+--   For the evidence: gen_ai.agent.id of the agents whose calls are reported (each span's own, or its
+--   nearest ancestor's, up to 32 levels).
+-- Why shadow: an empty result is often the true answer ("no orders match"). The rule stays silent when the
 --   answer says so, but how often it fires on correct runs is not known yet.
 -- Fires per run (trace) and tool when a tool call succeeded but returned nothing, no later call of the
 -- same tool returned something, and the run then answered without saying that nothing was found.
@@ -25,8 +27,8 @@
 -- Run: the trace. One call counted once: a row repeating a (TraceId, SpanId) already read is dropped,
 --   and a tool span inside another span of the same tool (an app's span inside OpenLIT's) is part of
 --   that call: the call is empty when any of its spans is.
--- Content capture: the list and blank tests need gen_ai.tool.call.result; with capture off only the
---   label applies. An absent result is not blank.
+-- Content capture off: gen_ai.tool.call.result is not written and only the label applies. An absent
+--   result is not blank.
 -- Each evaluation re-reads the window: dedupe by (trace_id, tool_name).
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at
 --   github.com/openlit/openlit commit 463a1c1b3cd72a94fab4155efe0f28d90d87fe95 (table `otel_traces`).
@@ -102,6 +104,8 @@ inference AS (
 trees AS (
   SELECT
     TraceId,
+    CAST((groupArray(SpanId), groupArray((ParentSpanId, SpanAttributes['gen_ai.agent.id']))),
+         'Map(String, Tuple(String, String))') AS up_agent,
     CAST((groupArray(SpanId), groupArray((ParentSpanId, if(op IN ('execute_tool'), SpanAttributes['gen_ai.tool.name'], '')))),
          'Map(String, Tuple(String, String))') AS up
   FROM spans
@@ -116,6 +120,9 @@ calls AS (
                            if(t.up[acc.1].1 != '' AND t.up[t.up[acc.1].1].2 = s.SpanAttributes['gen_ai.tool.name'],
                               t.up[acc.1].1, acc.2)),
               range(32), (s.SpanId, s.SpanId)).2                          AS call_id,
+    if(s.SpanAttributes['gen_ai.agent.id'] != '', s.SpanAttributes['gen_ai.agent.id'],
+       arrayFold((acc, i) -> if(acc.2 != '', acc, t.up_agent[acc.1]), range(32), (s.ParentSpanId, '')).2)
+      AS agent_id,
     s.SpanAttributes['gen_ai.tool.name']                                  AS tool_name,
     s.SpanAttributes['trustabl.tool.side_effect']                         AS side_effect,
     mapContains(s.SpanAttributes, 'gen_ai.tool.call.result')              AS has_result,
@@ -146,6 +153,7 @@ per_call AS (
     tool_name,
     call_id,
     min(Timestamp)                                                        AS started,
+    argMin(agent_id, Timestamp)                                           AS call_agent,
     -- a failed call, or one labelled write, is neither empty nor a result
     min(succeeded) AND NOT max(side_effect IN ('write', 'irreversible'))  AS judged,
     max(e_label OR e_list OR e_blank)                                     AS any_empty,
@@ -162,7 +170,8 @@ per_tool AS (
     maxIf(started, judged AND any_empty)                                  AS last_empty,
     maxIf(started, judged AND NOT any_empty)                              AS last_nonempty,
     argMaxIf(call_result, started, judged AND any_empty)                  AS empty_result,
-    arraySort(groupUniqArrayIf(call_how, judged AND any_empty))           AS how
+    arraySort(groupUniqArrayIf(call_how, judged AND any_empty))           AS how,
+    arraySort(groupUniqArrayIf(call_agent, judged AND any_empty AND call_agent != '')) AS agent_ids
   FROM per_call
   GROUP BY TraceId, tool_name
   HAVING empty_results > 0 AND last_nonempty <= last_empty
@@ -173,6 +182,7 @@ SELECT
   p.empty_results                                                         AS empty_results,
   p.how                                                                   AS how,
   p.empty_result                                                          AS empty_result,
+  p.agent_ids                                                             AS agent_ids,
   p.last_empty                                                            AS last_empty_at,
   i.last_call.1                                                           AS answered_at,
   substring(i.last_call.4, 1, 200)                                        AS answer_text,

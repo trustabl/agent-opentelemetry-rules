@@ -1,10 +1,12 @@
--- trustabl.next_page_not_fetched -> OpenLIT / ClickHouse   (SHADOW)
+-- trustabl.next_page_not_fetched -> OpenLIT / ClickHouse
 --
--- Rule source: ../../rules/next_page_not_fetched.yaml
+-- Rule source: ../../rules/next_page_not_fetched.yaml (shadow: record without alerting)
 -- Standard OpenTelemetry names: gen_ai.tool.name, gen_ai.tool.call.result, error.type,
 --   gen_ai.response.finish_reasons, gen_ai.output.messages, gen_ai.operation.name, the span status.
 --   Label: trustabl.exit_reason (attribute-profile.yaml), read when present.
--- SHADOW: often the first page is all the user asked for ("the latest order"). The rule stays silent
+--   For the evidence: gen_ai.agent.id of the agents whose calls are reported (each span's own, or its
+--   nearest ancestor's, up to 32 levels).
+-- Why shadow: often the first page is all the user asked for ("the latest order"). The rule stays silent
 --   when the answer says the list is partial, but how often it fires on correct runs is not known yet.
 -- Fires per run (trace) and tool when a tool result said there were more pages, the same tool was not
 -- called again afterwards, and the run then answered without saying the list was partial.
@@ -24,7 +26,9 @@
 -- Run: the trace. One call counted once: a row repeating a (TraceId, SpanId) already read is dropped,
 --   and a tool span inside another span of the same tool (an app's span inside OpenLIT's) is part of
 --   that call, not a later call.
--- Content capture: needs gen_ai.tool.call.result; with capture off the rule is silent.
+-- Content capture off: gen_ai.tool.call.result is not written and nothing is judged. With OpenLIT's
+--   max_content_length set, a long page is cut short, no longer parses as JSON, and its pointer is
+--   lost: leave max_content_length unset where it matters.
 -- Each evaluation re-reads the window: dedupe by (trace_id, tool_name).
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at
 --   github.com/openlit/openlit commit 463a1c1b3cd72a94fab4155efe0f28d90d87fe95 (table `otel_traces`).
@@ -98,6 +102,8 @@ inference AS (
 trees AS (
   SELECT
     TraceId,
+    CAST((groupArray(SpanId), groupArray((ParentSpanId, SpanAttributes['gen_ai.agent.id']))),
+         'Map(String, Tuple(String, String))') AS up_agent,
     CAST((groupArray(SpanId), groupArray((ParentSpanId, if(op IN ('execute_tool'), SpanAttributes['gen_ai.tool.name'], '')))),
          'Map(String, Tuple(String, String))') AS up
   FROM spans
@@ -112,6 +118,9 @@ calls AS (
                            if(t.up[acc.1].1 != '' AND t.up[t.up[acc.1].1].2 = s.SpanAttributes['gen_ai.tool.name'],
                               t.up[acc.1].1, acc.2)),
               range(32), (s.SpanId, s.SpanId)).2                          AS call_id,
+    if(s.SpanAttributes['gen_ai.agent.id'] != '', s.SpanAttributes['gen_ai.agent.id'],
+       arrayFold((acc, i) -> if(acc.2 != '', acc, t.up_agent[acc.1]), range(32), (s.ParentSpanId, '')).2)
+      AS agent_id,
     s.SpanAttributes['gen_ai.tool.name']                                  AS tool_name,
     s.SpanAttributes['error.type'] = '' AND s.StatusCode != 'STATUS_CODE_ERROR' AS succeeded,
     trim(s.SpanAttributes['gen_ai.tool.call.result'])                     AS result,
@@ -133,6 +142,7 @@ per_call AS (
     tool_name,
     call_id,
     min(Timestamp)                                                        AS started,
+    argMin(agent_id, Timestamp)                                           AS call_agent,
     min(succeeded)                                                        AS call_ok,
     argMaxIf(more, Timestamp, more.1 != '')                               AS call_more
   FROM calls
@@ -147,7 +157,8 @@ per_tool AS (
     argMaxIf(substring(call_more.2, 1, 120), started, call_ok AND call_more.1 != '') AS more_value,
     countIf(call_ok AND call_more.1 != '')                                AS paged_results,
     max(started)                                                          AS last_call_at,
-    count()                                                               AS calls
+    count()                                                               AS calls,
+    arraySort(groupUniqArrayIf(call_agent, call_ok AND call_more.1 != '' AND call_agent != '')) AS agent_ids
   FROM per_call
   GROUP BY TraceId, tool_name
   HAVING paged_results > 0 AND last_call_at = last_paged
@@ -157,6 +168,7 @@ SELECT
   p.tool_name                                                             AS tool_name,
   p.more_field                                                            AS more_field,
   p.more_value                                                            AS more_value,
+  p.agent_ids                                                             AS agent_ids,
   p.calls                                                                 AS calls,
   p.last_paged                                                            AS paged_at,
   i.last_call.1                                                           AS answered_at,

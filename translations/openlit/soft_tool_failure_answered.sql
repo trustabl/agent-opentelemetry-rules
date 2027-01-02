@@ -6,6 +6,8 @@
 --   the span status (StatusCode, StatusMessage). OpenLIT's MCP span names: mcp.operation.name,
 --   mcp.request.payload, mcp.response.payload. Labels: trustabl.tool.error_class, trustabl.exit_reason,
 --   trustabl.run_id (attribute-profile.yaml), read when present.
+--   For the evidence: gen_ai.agent.id of the agents whose calls are reported (each span's own, or its
+--   nearest ancestor's, up to 32 levels).
 -- Fires per run (trace) and tool when a tool call failed in a way error.type does not show, the same
 -- tool never succeeded after it, and the run then answered.
 -- A soft failure is a tool call with no error.type where any of these holds:
@@ -39,8 +41,9 @@
 --   span inside another span of the same tool (an app's span inside OpenLIT's, the MCP SDK's span and
 --   OpenLIT's second span inside OpenLIT's first) is part of that call: the call failed softly when any
 --   of its spans did, and succeeded when none failed.
--- Content capture: the result test needs gen_ai.tool.call.result (OpenLIT's content capture); with it
---   off only the status and label tests apply.
+-- Content capture off: gen_ai.tool.call.result is not written and only the status and label tests
+--   apply. With OpenLIT's max_content_length set, a long result cut short no longer parses as JSON
+--   and only the text test applies to it.
 -- Each evaluation re-reads the window: dedupe by (trace_id, tool_name).
 -- Schema: OpenLIT ClickHouse init script, assets/clickhouse-init.sh at
 --   github.com/openlit/openlit commit 463a1c1b3cd72a94fab4155efe0f28d90d87fe95 (table `otel_traces`).
@@ -125,6 +128,8 @@ named AS (
 trees AS (
   SELECT
     s.TraceId AS TraceId,
+    CAST((groupArray(s.SpanId), groupArray((s.ParentSpanId, s.SpanAttributes['gen_ai.agent.id']))),
+         'Map(String, Tuple(String, String))') AS up_agent,
     CAST((groupArray(s.SpanId), groupArray((s.ParentSpanId, ifNull(n.tool_name, '')))),
          'Map(String, Tuple(String, String))') AS up
   FROM spans AS s
@@ -140,6 +145,9 @@ calls AS (
     arrayFold((acc, i) -> (t.up[acc.1].1,
                            if(t.up[acc.1].1 != '' AND t.up[t.up[acc.1].1].2 = n.tool_name, t.up[acc.1].1, acc.2)),
               range(32), (n.SpanId, n.SpanId)).2                          AS call_id,
+    if(n.SpanAttributes['gen_ai.agent.id'] != '', n.SpanAttributes['gen_ai.agent.id'],
+       arrayFold((acc, i) -> if(acc.2 != '', acc, t.up_agent[acc.1]), range(32), (n.ParentSpanId, '')).2)
+      AS agent_id,
     n.is_mcp_call AS is_mcp_call,
     if(n.SpanAttributes['gen_ai.tool.call.result'] != '', n.SpanAttributes['gen_ai.tool.call.result'],
        n.SpanAttributes['mcp.response.payload'])                          AS result,
@@ -175,7 +183,8 @@ per_call AS (
     max(soft)                                                             AS call_soft,
     max(failed)                                                           AS call_failed,
     groupUniqArrayIf(how, soft)                                           AS call_how,
-    argMinIf(failure_text, Timestamp, soft)                               AS call_failure_text
+    argMinIf(failure_text, Timestamp, soft)                               AS call_failure_text,
+    argMin(agent_id, Timestamp)                                           AS call_agent
   FROM calls
   GROUP BY TraceId, tool_name, call_id
 ),
@@ -187,7 +196,8 @@ per_tool AS (
     maxIf(started, call_soft)                                             AS last_failed,
     maxIf(started, NOT call_failed)                                       AS last_ok,
     argMaxIf(call_failure_text, started, call_soft)                       AS failure_text,
-    arraySort(arrayDistinct(arrayFlatten(groupArrayIf(call_how, call_soft)))) AS how
+    arraySort(arrayDistinct(arrayFlatten(groupArrayIf(call_how, call_soft)))) AS how,
+    arraySort(groupUniqArrayIf(call_agent, call_soft AND call_agent != '')) AS agent_ids
   FROM per_call
   GROUP BY TraceId, tool_name
   HAVING soft_failures > 0 AND last_ok <= last_failed
@@ -198,6 +208,7 @@ SELECT
   p.soft_failures                                                         AS soft_failures,
   p.how                                                                   AS how,
   p.failure_text                                                          AS failure_text,
+  p.agent_ids                                                             AS agent_ids,
   p.last_failed                                                           AS last_failed_at,
   i.last_call.1                                                           AS answered_at,
   'trustabl.soft_tool_failure_answered'                                   AS rule_id,
