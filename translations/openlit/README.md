@@ -509,6 +509,41 @@ Five queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/
 - Test: `python3 translations/openlit/tests/run_otel_batch_h_queries.py`, cases grouped by the
   reviewer questions that apply to each rule; parameter variants; both analyzers.
 
+## OTEL-I queries (tool failures the span does not show, empty results, unread pages, blind retries)
+
+Four queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+`empty_tool_result_answered` and `next_page_not_fetched` are shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `soft_tool_failure_answered` | [`soft_tool_failure_answered.sql`](soft_tool_failure_answered.sql) | no |
+| `empty_tool_result_answered` | [`empty_tool_result_answered.sql`](empty_tool_result_answered.sql) | yes |
+| `next_page_not_fetched` | [`next_page_not_fetched.sql`](next_page_not_fetched.sql) | yes |
+| `side_effect_retried_after_unknown_outcome` | [`side_effect_retried_after_unknown_outcome.sql`](side_effect_retried_after_unknown_outcome.sql) | no |
+
+- The three "answered" queries read a run as answered when its trace's root span is stored and not
+  ERROR, `trustabl.exit_reason` on it is absent or `final_answer`, and its last inference call
+  (`argMax` over start time; an inference span inside another skipped) came after the tool call,
+  is not ERROR and did not ask for tools. The answer's text (the reply's text parts) is matched with
+  `ack_pattern` / `partial_pattern`.
+- Results are read with `JSONExtractKeysAndValuesRaw` (top level, and one object down for pages),
+  keys lower-cased with `_` removed, so `next_page_token`, `nextPageToken` and `NextPageToken` are one
+  key.
+- A tool span inside another span of the same tool is part of that call: an `arrayFold` walks up to
+  32 ancestors to the outermost span of the same tool name (an app's span inside OpenLIT's; the MCP
+  SDK's span and OpenLIT's second MCP span inside OpenLIT's first).
+- `soft_tool_failure_answered` also reads MCP `tools/call` spans that are not execute_tool spans,
+  taking the tool name from `gen_ai.tool.name`, OpenLIT's `mcp.request.payload` or the span name.
+- `side_effect_retried_after_unknown_outcome` groups labelled write calls as
+  `side_effect_repeated_after_success` does, and for each call with an unknown outcome checks the
+  next call of the same kind: a read-only call between them (from a per-run array of check times)
+  or an idempotency key in its arguments (`JSONExtractKeys`) makes it silent.
+- All four drop a span stored twice (`LIMIT 1 BY TraceId, SpanId`). ClickHouse 24.4:
+  `JSONExtractKeysAndValuesRaw`, `JSONExtractKeys`, `arrayFold`, `argMax` over tuples; the e2e run
+  used 24.4.1.
+- Test: `python3 translations/openlit/tests/run_otel_batch_i_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
+
 ## OTL-124 queries (agent output display)
 
 Two queries, one SQL file each, from Research Randy SCOPE-073 (OTL-124). Rule files are in
