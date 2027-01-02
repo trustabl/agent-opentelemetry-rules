@@ -1259,3 +1259,52 @@ otel_j_names:
       repeated_model_call_failures counts failed model calls and classes them by error.type and the
       status message. On real OpenLIT data error.type is the SDK's exception class (RateLimitError,
       APIConnectionError, OverloadedError).
+
+otel_k_names:
+  - name: gen_ai.usage.input_tokens
+    on_span: inference (chat, text_completion, generate_content, embeddings)
+    type: int
+    purpose: >
+      run_usage_over_limit adds it up per run. On real OpenLIT data it is written on OpenLIT's chat
+      span and on the Anthropic SDK's own span inside it (the same tokens, read once), not on agent
+      spans.
+  - name: gen_ai.usage.output_tokens
+    on_span: inference
+    type: int
+    purpose: run_usage_over_limit adds it up per run.
+  - name: gen_ai.usage.prompt_tokens
+    on_span: inference
+    type: int (deprecated spelling of gen_ai.usage.input_tokens)
+    purpose: run_usage_over_limit reads it when gen_ai.usage.input_tokens is absent (older producers).
+  - name: gen_ai.usage.completion_tokens
+    on_span: inference
+    type: int (deprecated spelling of gen_ai.usage.output_tokens)
+    purpose: run_usage_over_limit reads it when gen_ai.usage.output_tokens is absent (older producers).
+  - name: gen_ai.usage.cost
+    on_span: inference (OpenLIT's chat span)
+    type: double (OpenLIT vendor name, listed above)
+    purpose: >
+      run_usage_over_limit adds it up per run, in cost_currency. On real OpenLIT data it is OpenLIT's
+      price for the requested model; a model missing from its price table costs 0.
+  - name: gen_ai.usage.cost.currency
+    on_span: inference (OpenLIT's chat span)
+    type: string (OpenLIT vendor name, listed above)
+    purpose: run_usage_over_limit sums only spans in cost_currency or with none.
+  - name: gen_ai.tool.call.arguments
+    on_span: execute_tool
+    type: string (Opt-In; the framework's own format)
+    purpose: >
+      tool_call_volume_high tells calls apart by tool name and this text. On real OpenLIT data it is
+      not written with content capture off, so every call counts as distinct.
+  - name: mcp.request.payload
+    on_span: MCP tools/call span
+    type: string (OpenLIT's own; JSON)
+    purpose: >
+      tool_call_volume_high and slow_tool_or_run take an MCP call's tool name from it, and
+      tool_call_volume_high its arguments (params.arguments).
+  - name: error.type
+    on_span: any
+    type: string
+    purpose: >
+      tool_call_volume_high skips a trace whose span carries a step-limit error (as step_ceiling
+      reads it); slow_tool_or_run reports a slow span with it as failed.

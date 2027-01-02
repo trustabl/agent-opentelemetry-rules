@@ -1295,3 +1295,55 @@ otel_j_additions:
         classify: {fields: [error.type, status_message], classes: failure_classes}
       gte: min_failures
     used_by: repeated_model_call_failures
+
+otel_k_additions:
+  when.condition.sum_where:
+    type: object (fields, fallback_fields, only_when, skip_nested_in_same_span_type)
+    description: >
+      Sums the listed numeric attributes over the group's spans (the window), reading a fallback field
+      in place of the field at the same position when that one is absent. only_when keeps the spans
+      whose field is in the listed values (a parameter, or "" for absent). A non-numeric value counts
+      as zero. Compared with gte against a parameter; a parameter of 0 turns the comparison off.
+    example:
+      sum_where:
+        skip_nested_in_same_span_type: true
+        fields: [gen_ai.usage.input_tokens, gen_ai.usage.output_tokens]
+        fallback_fields: [gen_ai.usage.prompt_tokens, gen_ai.usage.completion_tokens]
+      gte: max_run_tokens
+    used_by: run_usage_over_limit
+
+  when.condition.span_duration_at_least:
+    type: object (span, seconds, overrides, one_per_call)
+    description: >
+      True for a span of the named kind whose duration (end minus start) is at least `seconds` (a
+      parameter; 0 turns it off). overrides replaces the limit for spans whose `by` attribute has an
+      entry in the (value, seconds) list. span root is a span with no parent in a trace that holds a
+      GenAI or MCP span. one_per_call outermost_same_tool reads a tool span inside another span of the
+      same tool as part of it, with the outermost span's duration. Judged once the span has ended.
+    example:
+      span_duration_at_least:
+        span: [execute_tool, mcp_tools_call]
+        seconds: max_tool_seconds
+        overrides: {by: gen_ai.tool.name, seconds: tool_max_seconds}
+        one_per_call: outermost_same_tool
+    used_by: slow_tool_or_run
+
+  when.window.per_span:
+    description: One finding per span that meets the condition (here, per tool call and per run).
+    used_by: slow_tool_or_run
+
+  when.condition.count_distinct_calls:
+    type: object (key, key_absent, one_per_call, skip_trace_with)
+    description: >
+      Counts the group's calls whose key (the listed attributes, joined) differs; key_absent distinct
+      counts a call with part of its key absent as distinct from every other call. one_per_call as in
+      span_duration_at_least. skip_trace_with leaves out every group of a trace in which any span's
+      listed fields (lower-cased) match the pattern. Compared with gte.
+    example:
+      count_distinct_calls:
+        key: [gen_ai.tool.name, gen_ai.tool.call.arguments]
+        key_absent: distinct
+        one_per_call: outermost_same_tool
+        skip_trace_with: {fields: [error.type, status.message], pattern: ceiling_error_pattern}
+      gte: max_tool_calls
+    used_by: tool_call_volume_high

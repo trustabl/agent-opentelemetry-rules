@@ -895,6 +895,29 @@ New IR form is in `rule-ir-schema.yaml` under `otel_j_additions`. Tested in chdb
 both analyzers (`translations/openlit/tests/run_otel_batch_j_queries.py`), with mutation checks, and
 end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
 
+## OTEL-K: usage over a limit, slow tool calls and runs, many different tool calls
+
+Three rules reading standard OpenTelemetry names, and OpenLIT's cost names already in the profile;
+no name is added and no label is needed. All three are active. Reasons, sources and limits are in
+each rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`run_usage_over_limit`](rules/run_usage_over_limit.yaml) | medium | `agent.cap_run_usage` | `gen_ai.usage.input_tokens`, `output_tokens`, OpenLIT's `gen_ai.usage.cost` | no |
+| [`slow_tool_or_run`](rules/slow_tool_or_run.yaml) | low | `agent.set_timeouts` | span duration on tool spans and the run's root span | no |
+| [`tool_call_volume_high`](rules/tool_call_volume_high.yaml) | low | `agent.cap_tool_calls` | `gen_ai.tool.name`, `gen_ai.tool.call.arguments` | no |
+
+- `run_usage_over_limit`: one run (trace) used at least `max_run_tokens` tokens (default 1,000,000)
+  or cost at least `max_run_cost` (default 10 USD, OpenLIT's estimate). 0 turns a limit off.
+- `slow_tool_or_run`: a tool call took at least `max_tool_seconds` (default 60, with per-tool
+  limits in `tool_max_seconds`), or a run's root span at least `max_run_seconds` (default 600).
+- `tool_call_volume_high`: one agent run made at least `max_tool_calls` (default 30) different tool
+  calls (tool name and arguments). Runs stopped by a step limit are `step_ceiling`'s and skipped.
+
+New IR forms are in `rule-ir-schema.yaml` under `otel_k_additions`. Tested in chdb 4.5.1 and 2.0.4 with
+both analyzers (`translations/openlit/tests/run_otel_batch_k_queries.py`), with mutation checks, and
+end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation
