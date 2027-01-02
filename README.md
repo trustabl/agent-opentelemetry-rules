@@ -873,6 +873,28 @@ with both analyzers (`translations/openlit/tests/run_otel_batch_i_queries.py`), 
 checks, and end to end through OpenLIT's own ingest, including an MCP server called through the MCP
 Python SDK (`translations/openlit/tests/e2e/`).
 
+## OTEL-J: filtered or refused responses, failed model calls
+
+Two rules reading standard OpenTelemetry names only; no name is added and no label is needed. Both
+are active and count per run (trace), as `truncation_loop` does. Reasons, sources and limits are in
+each rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`repeated_filtered_responses`](rules/repeated_filtered_responses.yaml) | medium | `agent.handle_refusals` | `gen_ai.response.finish_reasons` | no |
+| [`repeated_model_call_failures`](rules/repeated_model_call_failures.yaml) | medium | `agent.handle_model_errors` | status, `error.type` on inference spans | no |
+
+- `repeated_filtered_responses`: two or more model calls in one run stopped by the provider's filter
+  or safety system, or refused: `content_filter` (OpenAI), `refusal` (Anthropic), `SAFETY` and the
+  other Gemini filter reasons, `guardrail_intervened` and `content_filtered` (Bedrock).
+- `repeated_model_call_failures`: two or more model calls in one run that failed after the SDK's own
+  retries, each classed (quota, rate_limit, overloaded, timeout, connection, server, auth,
+  bad_request, other), with whether a later call succeeded. A cancelled call is not counted.
+
+New IR form is in `rule-ir-schema.yaml` under `otel_j_additions`. Tested in chdb 4.5.1 and 2.0.4 with
+both analyzers (`translations/openlit/tests/run_otel_batch_j_queries.py`), with mutation checks, and
+end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

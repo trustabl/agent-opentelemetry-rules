@@ -1278,3 +1278,20 @@ otel_i_additions:
       retry_without_argument. A span inside a labelled execute_tool span is skipped when
       skip_nested_in_labelled_span is true.
     used_by: side_effect_retried_after_unknown_outcome
+
+otel_j_additions:
+  when.condition.count_where.failed:
+    type: object (inside count_where)
+    description: >
+      Counts spans that failed: any of the listed tests (status ERROR, a field present). With
+      not_matching, a span whose listed fields (lower-cased, joined) match the pattern is not counted;
+      with classify, each counted span gets the first class whose pattern matches those fields
+      ("other" when none does), reported as evidence.
+    example:
+      count_where:
+        skip_nested_in_same_span_type: true
+        failed: {any: [status: ERROR, present: error.type]}
+        not_matching: {fields: [error.type, status_message], pattern: ignore_pattern}
+        classify: {fields: [error.type, status_message], classes: failure_classes}
+      gte: min_failures
+    used_by: repeated_model_call_failures

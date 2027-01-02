@@ -1243,3 +1243,19 @@ otel_i_names:
     purpose: >
       soft_tool_failure_answered, empty_tool_result_answered and next_page_not_fetched read a run as
       answered only when it is absent or final_answer.
+
+otel_j_names:
+  - name: gen_ai.response.finish_reasons
+    on_span: inference (chat, text_completion, generate_content)
+    type: string[] (JSON text in OpenLIT's ClickHouse map)
+    purpose: >
+      repeated_filtered_responses counts filter and refusal reasons (content_filter, refusal, SAFETY,
+      guardrail_intervened, ...), compared without case. On real OpenLIT data the provider's value is
+      written as it comes.
+  - name: error.type
+    on_span: inference
+    type: string
+    purpose: >
+      repeated_model_call_failures counts failed model calls and classes them by error.type and the
+      status message. On real OpenLIT data error.type is the SDK's exception class (RateLimitError,
+      APIConnectionError, OverloadedError).
