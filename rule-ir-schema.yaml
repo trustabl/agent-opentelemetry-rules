@@ -1207,3 +1207,74 @@ otel_h_additions:
         skip_nested_in_labelled_span: true
       gte: min_repeats
     used_by: side_effect_repeated_after_success
+
+otel_i_additions:
+  when.span mcp_tools_call:
+    type: span kind value
+    description: >
+      An MCP tools/call span that is not an execute_tool span: mcp.method.name = tools/call (the MCP
+      semantic conventions, and the MCP Python SDK's own span), or OpenLIT's mcp.operation.name =
+      tools_call. Its tool name is gen_ai.tool.name, else the name in OpenLIT's mcp.request.payload,
+      else the span name's last word ("tools/call refund").
+    used_by: soft_tool_failure_answered
+
+  when.condition.sequence.soft_failure:
+    type: object
+    description: >
+      A tool call that failed in a way error.type does not show. On execute_tool spans the span must
+      lack `without`; MCP tools/call spans are read whatever their error.type. True when any listed
+      test holds: status (the span's status), field not_in (a label set to a value outside the list),
+      result_reports_failure (the first non-empty field in `from` is a JSON object whose top level has
+      is_error / isError true, success or ok false, an error envelope: error an object or non-empty
+      string and no other field with a value outside the envelope list; or status in status_in; or
+      text matching text_pattern). Keys are compared lower-cased with "_" removed. A tool span inside
+      another span of the same tool is part of that call.
+    used_by: soft_tool_failure_answered
+
+  when.condition.sequence.empty_result:
+    type: object
+    description: >
+      A tool call that succeeded (no error.type, status not ERROR), whose trustabl.tool.side_effect is
+      not in side_effect_not_in, and that returned nothing: any of a label value, result_lists_empty
+      (the result is [] or a JSON object whose list_keys lists are all empty, with no field from
+      unless_next_page), result_blank (blank, {}, null or None, only when side_effect is in
+      side_effect_in).
+    used_by: empty_tool_result_answered
+
+  when.condition.sequence.result_has_next_page:
+    type: object
+    description: >
+      A JSON result with, down to `depth` levels (nested keys joined with "."), a more_keys field set
+      to true or a next_page_keys field holding a non-empty string (nextcursor may be "").
+    used_by: next_page_not_fetched
+
+  when.condition.sequence.no_later_span.succeeded:
+    type: boolean / variant
+    description: >
+      no_later_span read with succeeded (no failure of any kind the step reads) or non_empty_result
+      (a successful call that was not empty); with neither, any later span of the same tool counts.
+    used_by: soft_tool_failure_answered, empty_tool_result_answered, next_page_not_fetched
+
+  when.condition.sequence.run_answered:
+    type: object
+    description: >
+      The run (trace) finished: its root span (ParentSpanId empty) is stored, its status is not
+      root_status_not, and its trustabl.exit_reason is in exit_reason_in ('' = absent). Its last
+      inference call (chat, text_completion, generate_content; an inference span inside another not
+      counted) started after the previous step, has status not status_not, did not ask for tools (no
+      finish reason in not_asking_tools and no tool_call part in gen_ai.output.messages), and, when
+      text_not_matching is set, the text parts of its output do not match it (lower case; absent text
+      does not match).
+    used_by: soft_tool_failure_answered, empty_tool_result_answered, next_page_not_fetched
+
+  when.condition.retry_after_unknown_outcome:
+    type: object
+    description: >
+      Groups execute_tool spans whose trustabl.tool.side_effect is in side_effect_in by same_call (as
+      in repeat_after_success), in start order. True when a call with an unknown outcome (it failed,
+      and a field in unknown_outcome matches) is followed by the next call of the same kind with no
+      state check between them (no_check_between: a tool call in the same run labelled with one of
+      side_effect_in, or named in or_tool_in) and without an argument named in
+      retry_without_argument. A span inside a labelled execute_tool span is skipped when
+      skip_nested_in_labelled_span is true.
+    used_by: side_effect_retried_after_unknown_outcome

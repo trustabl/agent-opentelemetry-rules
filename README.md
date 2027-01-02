@@ -836,6 +836,43 @@ New IR forms are in `rule-ir-schema.yaml` under `otel_h_additions`. Tested in ch
 with both analyzers (`translations/openlit/tests/run_otel_batch_h_queries.py`), with mutation
 checks, and end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
 
+## OTEL-I: tool failures the span does not show, empty results, unread pages, blind retries
+
+Four rules reading standard OpenTelemetry names, OpenLIT's MCP span fields and, where present,
+existing `trustabl.tool.*` labels and `trustabl.exit_reason`; no name is added and the labels spec is
+not touched. Two are active; `empty_tool_result_answered` and `next_page_not_fetched` are shadow
+until their rates in real use are known. The three "answered" rules read the end of a run from the
+trace itself (the root span and the last model call), so they work on plain OpenLIT data without
+labels; `trustabl.exit_reason` is honoured when it is there. Reasons, sources and limits are in each
+rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`soft_tool_failure_answered`](rules/soft_tool_failure_answered.yaml) | medium | `agent.handle_tool_errors` | `gen_ai.tool.call.result`, status, `trustabl.tool.error_class`, MCP `tools/call` spans | no |
+| [`empty_tool_result_answered`](rules/empty_tool_result_answered.yaml) | low | `agent.require_grounding` | `gen_ai.tool.call.result`, `trustabl.tool.error_class`, the answer's text | yes |
+| [`next_page_not_fetched`](rules/next_page_not_fetched.yaml) | low | `tool.follow_pagination` | `gen_ai.tool.call.result`, the answer's text | yes |
+| [`side_effect_retried_after_unknown_outcome`](rules/side_effect_retried_after_unknown_outcome.yaml) | high | `tool.add_idempotency_key` | `trustabl.tool.side_effect`, `trustabl.tool.input_fp`, `trustabl.tool.error_class`, `error.type`, status | no |
+
+- `soft_tool_failure_answered`: a tool call with no `error.type` that failed anyway (status ERROR,
+  an `error_class` label, or a result saying so: MCP `isError`, `success`/`ok` false, an error
+  envelope, "Error: ..." text), never redone successfully, followed by an answer. It covers what
+  `tool_error_result_answered` cannot see; one failure fires one of the two. On OpenLIT 1.45.1 with
+  the MCP Python SDK 2.x, a failed MCP call has no error status on OpenLIT's span; the rule reads the
+  payload.
+- `empty_tool_result_answered` (shadow): a lookup that returned an empty list (or `error_class =
+  empty`), never redone with results, followed by an answer that does not say nothing was found.
+- `next_page_not_fetched` (shadow): a result that said more pages exist (`has_more`,
+  `next_page_token`, `nextCursor`, `@odata.nextLink`, ...), the tool not called again, and an answer
+  that does not say the list is partial.
+- `side_effect_retried_after_unknown_outcome`: a labelled write that timed out or got a 5xx (so it
+  may have gone through) retried with no read-only lookup in between and no idempotency key. It
+  covers the blind spot `side_effect_repeated_after_success` states.
+
+New IR forms are in `rule-ir-schema.yaml` under `otel_i_additions`. Tested in chdb 4.5.1 and 2.0.4
+with both analyzers (`translations/openlit/tests/run_otel_batch_i_queries.py`), with mutation
+checks, and end to end through OpenLIT's own ingest, including an MCP server called through the MCP
+Python SDK (`translations/openlit/tests/e2e/`).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation

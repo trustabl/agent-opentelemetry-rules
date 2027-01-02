@@ -1192,3 +1192,54 @@ otel_h_names:
       side_effect_repeated_after_success reads write and irreversible calls. On real OpenLIT data, a
       label set from inside the tool function (on the current span) lands on OpenLIT's execute_tool
       span.
+
+otel_i_names:
+  - name: gen_ai.tool.call.result
+    on_span: execute_tool
+    type: string (Opt-In, written only with content capture)
+    purpose: >
+      soft_tool_failure_answered reads whether it reports a failure (isError, success or ok false, an
+      error envelope, "Error:" text); empty_tool_result_answered whether it is empty;
+      next_page_not_fetched whether it points to a next page.
+  - name: mcp.method.name
+    on_span: MCP client span (the MCP semantic conventions; the MCP Python SDK's own span)
+    type: string (tools/call)
+    purpose: >
+      soft_tool_failure_answered reads tools/call spans that are not execute_tool spans. With the MCP
+      Python SDK 2.x the SDK's span sets error.type = tool_error when a tool result has isError.
+  - name: mcp.operation.name
+    on_span: OpenLIT's MCP span ("mcp tools/call")
+    type: string (OpenLIT's own; tools_call)
+    purpose: >
+      Marks OpenLIT's MCP tool-call span in soft_tool_failure_answered. OpenLIT 1.45.1 sets no error
+      status on it when the MCP Python SDK 2.x returns is_error (it checks isError), so the rule reads
+      mcp.response.payload.
+  - name: mcp.request.payload
+    on_span: OpenLIT's MCP span
+    type: string (OpenLIT's own; JSON with params.args[0] = the tool name)
+    purpose: soft_tool_failure_answered takes the tool name from it.
+  - name: mcp.response.payload
+    on_span: OpenLIT's MCP span
+    type: string (OpenLIT's own; JSON with is_error)
+    purpose: soft_tool_failure_answered reads is_error from it.
+  - name: trustabl.tool.error_class
+    on_span: execute_tool
+    type: enum (timeout, 4xx, 5xx, empty, schema, auth; defined above)
+    purpose: >
+      soft_tool_failure_answered reads any value but empty as a failure; empty_tool_result_answered
+      reads empty; side_effect_retried_after_unknown_outcome reads timeout and 5xx as an unknown
+      outcome. On real OpenLIT data the OpenAI Agents SDK's tool failures carry the same error.type
+      whatever the cause, so this label is how the cause reaches the trace.
+  - name: trustabl.tool.side_effect
+    on_span: execute_tool
+    type: enum (pure, read, write, irreversible; defined above)
+    purpose: >
+      side_effect_retried_after_unknown_outcome reads write and irreversible calls, and read or pure
+      calls between a failure and its retry as state checks; empty_tool_result_answered never reads a
+      write as empty, and reads a blank result as empty only from a read or pure call.
+  - name: trustabl.exit_reason
+    on_span: invoke_agent (root)
+    type: string (defined above)
+    purpose: >
+      soft_tool_failure_answered, empty_tool_result_answered and next_page_not_fetched read a run as
+      answered only when it is absent or final_answer.
