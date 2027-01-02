@@ -544,6 +544,25 @@ Four queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/
 - Test: `python3 translations/openlit/tests/run_otel_batch_i_queries.py`, cases grouped by the
   reviewer questions that apply to each rule; parameter variants; both analyzers.
 
+## OTEL-J queries (filtered or refused responses, failed model calls)
+
+Two queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). Both are active.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `repeated_filtered_responses` | [`repeated_filtered_responses.sql`](repeated_filtered_responses.sql) | no |
+| `repeated_model_call_failures` | [`repeated_model_call_failures.sql`](repeated_model_call_failures.sql) | no |
+
+- Both follow `truncation_loop`: inference spans per trace, an inference span inside another
+  skipped, `LIMIT 1 BY TraceId, SpanId`, agent ids from the nearest ancestor for the evidence.
+- `repeated_filtered_responses` parses `gen_ai.response.finish_reasons` (JSON text, a bare value or
+  a comma list), lower-cases it and counts spans with a reason in `filter_reasons`.
+- `repeated_model_call_failures` counts spans with status ERROR or `error.type`, drops those matching
+  `ignore_pattern`, and classes each with `arrayFirst` over `failure_classes`, an array of
+  (class, pattern) tuples; `recovered` compares the last successful call with the last failure.
+- Test: `python3 translations/openlit/tests/run_otel_batch_j_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
+
 ## OTL-124 queries (agent output display)
 
 Two queries, one SQL file each, from Research Randy SCOPE-073 (OTL-124). Rule files are in
