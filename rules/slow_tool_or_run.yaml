@@ -1,0 +1,91 @@
+# trustabl.slow_tool_or_run
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A tool call that hangs holds the agent, the user and whatever the tool locked, and an agent
+# run that goes on far longer than its task needs keeps spending. Neither shows up as an error: the
+# call or the run eventually returns, or is still going. The fix is a timeout on the tool, or a
+# stopping condition on the run; this rule shows where one is missing or set too high.
+#
+# Source (idea only, no text copied): the Model Context Protocol specification, Tools, Security
+# Considerations (revision 2025-06-18, modelcontextprotocol.io/specification/2025-06-18/server/
+# tools): a client is expected (SHOULD) to put a timeout on each tool call. AWS Well-Architected
+# Generative AI Lens, GENCOST05-BP01 "Create stopping conditions to control long-running
+# workflows": consider a timeout over the agent, and timeouts on the external tools it calls. Amazon
+# Builders' Library, "Timeouts, retries, and backoff with jitter": requests that hold resources for
+# a long time can exhaust them, and a timeout is chosen from the downstream latency at an acceptable
+# rate of false timeouts. The rule itself (fixed limits per tool and per run, read from span
+# durations) is ours.
+#
+# Fires, one finding each, on:
+#   (a) a tool call (execute_tool span, or MCP tools/call span) that took at least its limit: its
+#       entry in tool_max_seconds, else max_tool_seconds;
+#   (b) a run's root span (no parent, in a trace that holds a GenAI or MCP span) that took at least
+#       max_run_seconds.
+# A limit of 0 turns that check off. The finding gives the duration, the limit, and whether the span
+# ended in error (a call cut off by its own timeout is slow and failed).
+#
+# Names. The span's duration and status are OpenTelemetry's own; gen_ai.operation.name,
+# gen_ai.tool.name and mcp.method.name are standard names; OpenLIT's mcp.operation.name and
+# mcp.request.payload (already in attribute-profile.yaml) give an MCP call's tool name. Evidence
+# adds
+# gen_ai.agent.id. No trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. stop_slow reads the time a Trustabl stop took, from a proposed label.
+# side_effect_retried_after_unknown_outcome reads a timeout error followed by a retry;
+# repeated_model_call_failures reads failed model calls. step_ceiling reads a run stopped by a step
+# limit. This rule reads how long a tool call or a run took, whatever its outcome.
+#
+# Limits.
+#   - Static limits. The defaults (60 seconds a tool call, 600 seconds a run) suit interactive
+#     agents; a batch agent, or a tool that is slow by design (a long export, a sub-agent called as
+#     a tool), needs its own entry in tool_max_seconds or a higher limit. The Builders' Library
+#     article sets a limit from the tool's own latency percentiles.
+#   - A span is written when it ends. A call or run still going is not judged until it ends (its
+#     slow tool calls are, once they end), so a run that never ends is not reported by (b).
+#   - The OpenLIT query reads spans that ended inside its lookback, whenever they started, up to
+#     longest_span_s before it (default 2 hours): raise it for longer runs.
+#   - One call counts once: a tool span inside another span of the same tool (the app's own span
+#     inside OpenLIT's, or an MCP client's and server's spans) is part of that call, and the call's
+#     duration is its outermost span's.
+#   - A root span that is an HTTP request wrapping the agent counts as the run. Each evaluation
+#     re-reads the window: dedupe by trace id, kind and span id.
+#   - Content capture off: durations and status are written either way.
+
+id: trustabl.slow_tool_or_run
+title: A tool call or an agent run took longer than its set limit
+severity: low
+fix_class: agent.set_timeouts
+
+params:
+  max_tool_seconds:
+    default: 60
+    description: Seconds one tool call may take (0 turns the tool check off).
+  tool_max_seconds:
+    default: []
+    description: (tool name, seconds) pairs that replace max_tool_seconds for that tool.
+  max_run_seconds:
+    default: 600
+    description: Seconds one run (its root span) may take (0 turns the run check off).
+
+when:
+  span: any
+  window: per_span
+  condition:
+    any:
+      - span_duration_at_least:
+          span: [execute_tool, mcp_tools_call]
+          seconds: max_tool_seconds
+          overrides: {by: gen_ai.tool.name, seconds: tool_max_seconds}
+          one_per_call: outermost_same_tool
+      - span_duration_at_least:
+          span: root               # no parent, in a trace with a GenAI or MCP span
+          seconds: max_run_seconds
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.operation.name
+  - error.type
+  - gen_ai.agent.id
+
+shadow: false

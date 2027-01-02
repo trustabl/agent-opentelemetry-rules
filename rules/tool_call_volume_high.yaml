@@ -1,0 +1,84 @@
+# trustabl.tool_call_volume_high
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. An agent that makes dozens of different tool calls in one run is usually searching without
+# a plan: broad lookups, page after page, one more source. It is not stuck on one call (the repeat
+# rules catch that), so nothing loops and nothing fails, but every call adds latency, cost and
+# context, and the chance of a wrong step grows with each one. A framework step limit stops a run at
+# its cap; this rule reports runs that came close to one, or have none, while still finishing.
+#
+# Source (idea only, no text copied): Anthropic, "Building effective agents" (Engineering at
+# Anthropic, December 2024): agents run with more autonomy, so they cost more and errors compound,
+# and it is common to add stopping conditions such as a maximum number of iterations to keep
+# control. The Model Context Protocol specification, Tools, Security Considerations (revision
+# 2025-06-18): servers MUST rate limit tool invocations. OWASP Top 10 for LLM Applications 2025,
+# LLM10:2025 Unbounded Consumption: limit how many requests one source can make. The rule itself
+# (distinct tool calls per agent run against a fixed limit) is ours.
+#
+# Fires per agent run (trace and agent) that made at least max_tool_calls distinct tool calls
+# (execute_tool spans and MCP tools/call spans). Two calls are the same when they have the same tool
+# name and the same gen_ai.tool.call.arguments text (for an MCP call, the arguments in OpenLIT's
+# mcp.request.payload); a call whose arguments were not recorded counts as distinct. A run in whose
+# trace a span carries a step-limit error (ceiling_error_pattern, as in step_ceiling) is not judged.
+#
+# Names. gen_ai.operation.name, gen_ai.tool.name, gen_ai.tool.call.arguments, error.type and
+# mcp.method.name are standard OpenTelemetry names; the status message is the span's own. OpenLIT's
+# mcp.operation.name and mcp.request.payload (already in attribute-profile.yaml) give an MCP call's
+# tool name and arguments. Evidence adds gen_ai.agent.id. No trustabl.* key is added and the labels
+# spec is not touched.
+#
+# Not a duplicate. tool_loop counts repeats of one call (by trustabl.tool.input_fp) and
+# tool_thrashing a cycle of a few tools; counting distinct calls keeps this rule off their runs.
+# step_ceiling reads a run stopped by a framework's step limit, and those runs are skipped here.
+# run_usage_over_limit reads tokens and cost, not tool calls.
+#
+# Limits.
+#   - Static limit. The default, 30, is above the OpenAI Agents SDK's default max_turns (10) and
+#     LangGraph's default recursion_limit (25), so a run that reaches it either raised those limits
+#     or runs outside them. Set it to what one run of your agent should never need.
+#   - Content capture off: arguments are not recorded, so every call counts as distinct, and a run
+#     that repeats one call max_tool_calls times fires here as well as in the repeat rules.
+#   - Arguments are compared as written; the same arguments in a different key order or spacing are
+#     two calls (a framework writes them the same way each time). OpenLIT cuts captured content at
+#     max_content_length, so two calls whose arguments differ only past the cut count as one.
+#   - One call counts once: a row that repeats a span already read is dropped, and a tool span
+#     inside another span of the same tool (the app's own span inside OpenLIT's, or an MCP client's
+#     and server's spans) is part of that call.
+#   - The step-limit skip is per trace: when the limit stopped any agent of the run, none of its
+#     agents is judged here.
+#   - Agent: the call's gen_ai.agent.id or its nearest ancestor's; on OpenLIT a group is one agent
+#     run. The OpenLIT query reads the spans inside its lookback; a run longer than the lookback is
+#     judged on its recent calls. Each evaluation re-reads the window: dedupe by trace id and agent.
+
+id: trustabl.tool_call_volume_high
+title: One agent run made an unusually large number of different tool calls
+severity: low
+fix_class: agent.cap_tool_calls
+
+params:
+  max_tool_calls:
+    default: 30
+    description: Distinct tool calls (tool name and arguments) in one agent run that fire.
+  ceiling_error_pattern:
+    default: >-
+      max(imum)?[ _-]?(number[ _-]of[ _-])?(turns|iterations|steps)[ _-]?(\(\d+\)[ _-]?)?(exceeded|reached)|(reached|exceeded)[ _-](the[ _-])?max(imum)?[ _-](number[ _-]of[ _-])?(turns|iterations|steps)|recursion[ _-]?limit|iteration[ _-]limit|maxturnsexceeded|graphrecursionerror
+    description: Step-limit errors (error.type and status message, lower case), as in step_ceiling.
+
+when:
+  span: execute_tool, mcp_tools_call
+  window: per_trace_id_and_agent_id
+  condition:
+    count_distinct_calls:
+      key: [gen_ai.tool.name, gen_ai.tool.call.arguments]
+      key_absent: distinct
+      one_per_call: outermost_same_tool
+      skip_trace_with: {fields: [error.type, status.message], pattern: ceiling_error_pattern}
+    gte: max_tool_calls
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.operation.name
+  - gen_ai.agent.id
+
+shadow: false
