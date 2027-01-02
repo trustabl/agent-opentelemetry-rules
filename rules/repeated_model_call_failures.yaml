@@ -1,0 +1,81 @@
+# trustabl.repeated_model_call_failures
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A model call that fails (rate limited, overloaded, timed out, rejected) has already been
+# retried by the provider's SDK before the instrumentation records it as failed. Two such failures
+# in one run mean the agent is working against a limit or an outage: it slows down, spends retries,
+# falls back, or gives up and answers with less. Vendors alert on model error rates across the
+# fleet; this rule reports the runs it happens in, with the kind of failure, so a rate limit (wait
+# and pace) is told apart from a bad request (fix the call) or an exhausted quota (no retry helps).
+#
+# Source (idea only, no text copied): OpenAI's API error codes guide: 429 for rate limits and for an
+# exhausted quota or spend limit, 500 and 503 for server errors and overload, with exponential
+# backoff and a limited number of retries as the response, and the official SDKs already retrying.
+# Anthropic's API errors reference: 429 rate_limit_error, 500 api_error, 529 overloaded_error. The
+# rule itself (two or more failed calls in one run, by class) is ours.
+#
+# Fires on a run (trace) in which at least min_failures inference spans failed (status ERROR or
+# error.type set), not counting failures matching ignore_pattern (a cancelled call). Each failure is
+# given a class from failure_classes; the row lists the classes, the error types, and whether a
+# later model call in the run succeeded.
+#
+# Names. error.type, gen_ai.operation.name and the span status are standard OpenTelemetry names.
+# Evidence adds gen_ai.request.model and gen_ai.agent.id. On real OpenLIT data, error.type is the
+# exception's class name (RateLimitError, APIConnectionError, OverloadedError). No trustabl.* key is
+# added; the rule needs no label, so a run is the trace.
+#
+# Not a duplicate. cut_short_generation_answered reads only a run's last model call;
+# cascading_tool_failure and the other tool rules read execute_tool spans. This rule counts failed
+# model calls anywhere in the run.
+#
+# Limits.
+#   - A failure the SDK retried successfully is not in the trace (the call succeeded), so this
+#     counts only calls that failed after the SDK's own retries.
+#   - Classes come from the exception's name and message; an unfamiliar one is "other".
+#   - One call counts once: a row that repeats a span already read is dropped, and an inference span
+#     inside another is skipped.
+#   - A run is a trace. Each evaluation re-reads the window: dedupe by trace id.
+
+id: trustabl.repeated_model_call_failures
+title: Two or more model calls in one run failed (rate limit, overload, timeout, bad request)
+severity: medium
+fix_class: agent.handle_model_errors
+
+params:
+  min_failures:
+    default: 2
+    description: Failed inference spans in one run needed to fire.
+  ignore_pattern:
+    default: "cancel"
+    description: Failures (error.type and status message, lower case) that are not the provider's.
+  failure_classes:
+    default:
+      - [quota, "insufficient[ _-]?quota|quota|billing|credit[ _-]?balance|spend[ _-]?limit"]
+      - [rate_limit, "ratelimit|rate[ _-]?limit|\\b429\\b|too many requests|resource[ _-]?exhausted|throttl"]
+      - [overloaded, "overload|\\b529\\b|\\b503\\b|unavailable"]
+      - [timeout, "time[ds]?[ _-]?out|deadline"]
+      - [connection, "connection|connecterror|network"]
+      - [server, "internal[ _-]?server|\\b50[0-9]\\b|api[ _-]?error|server[ _-]?error"]
+      - [auth, "authentication|permission|\\b40[13]\\b|unauthori[sz]ed|forbidden"]
+      - [bad_request, "bad[ _-]?request|invalid[ _-]?request|\\b40[0-9]\\b|\\b422\\b|unprocessable|not[ _-]?found|context[ _-]?length"]
+    description: (class, pattern) pairs tried in order against error.type and the status message, lower-cased.
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id
+  condition:
+    count_where:
+      skip_nested_in_same_span_type: true
+      failed: {any: [status: ERROR, present: error.type]}
+      not_matching: {fields: [error.type, status_message], pattern: ignore_pattern}
+      classify: {fields: [error.type, status_message], classes: failure_classes}
+    gte: min_failures
+
+evidence:
+  - error.type
+  - gen_ai.request.model
+  - gen_ai.operation.name
+  - gen_ai.agent.id
+
+shadow: false
