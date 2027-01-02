@@ -1,0 +1,102 @@
+# trustabl.empty_tool_result_answered
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A search or lookup tool that finds nothing usually says so with an empty list, and the call
+# succeeds. An agent that then answers as if it had found something is making the answer up.
+# empty_retrieval_answered covers retrieval spans with a result-count label; most agents look things
+# up with ordinary tools (search_orders, get_customer), and nothing watched those.
+#
+# Source (idea only, no text copied): OWASP Top 10 for LLM Applications 2025, LLM09 Misinformation
+# (genai.owasp.org/llmrisk/llm092025-misinformation/): hallucinations come from models filling gaps,
+# and incomplete information contributes to misinformation; its mitigations include automatic
+# validation of outputs. An answer given over an empty lookup is that gap. The rule itself is ours.
+#
+# Shadow: recorded, not alerted, until its rate in real use is known. An empty result is often the
+# right answer ("there are no open orders"). The rule stays silent when the answer says nothing was
+# found, and fires otherwise; how often that still fires on correct runs is not known.
+#
+# Fires per run (trace) and tool when a tool call succeeded but returned nothing, no later call of
+# the same tool returned something, and the run then answered without saying nothing was found.
+#   Empty: trustabl.tool.error_class = empty; or the result is [] or a JSON object whose top-level
+#     result lists (results, items, hits, data, records, ...) are all empty, with no sign of a next
+#     page (an empty page before the end of a collection is next_page_not_fetched's); or the result
+#     is blank, {}, null or None and the call is labelled read or pure. A call labelled write or
+#     irreversible is never empty: a write that returns nothing has worked.
+#   Answered: as in soft_tool_failure_answered, and the last answer's text does not match
+#     ack_pattern ("no results", "couldn't find", "not found", ...).
+#
+# Names. Standard OpenTelemetry names: gen_ai.agent.id (evidence), gen_ai.tool.name,
+# gen_ai.tool.call.result, error.type, gen_ai.response.finish_reasons, gen_ai.output.messages, span
+# status. Labels read when present (attribute-profile.yaml): trustabl.tool.error_class,
+# trustabl.tool.side_effect, trustabl.exit_reason. No new name is added.
+#
+# Not a duplicate. empty_retrieval_answered reads retrieval spans and trustabl.retrieval.result_count;
+# this rule reads execute_tool results. soft_tool_failure_answered reads failures and skips
+# error_class = empty, which is read here.
+#
+# Limits.
+#   - Needs content capture for the result (OpenLIT's default); with it off only the label is read.
+#     With OpenLIT's max_content_length set, a long result is cut short and may no longer parse as
+#     JSON; an empty result is short, so this matters little here.
+#     When the answer's text is not recorded, the answer is taken as not saying nothing was found.
+#   - The acknowledgement test is English phrasing.
+#   - A blank result from an unlabelled tool is not read as empty: it may be a write.
+
+id: trustabl.empty_tool_result_answered
+title: Run answered after a tool lookup that returned nothing, without saying nothing was found
+severity: low
+fix_class: agent.require_grounding
+
+params:
+  list_keys:
+    default: [results, items, hits, documents, docs, data, records, matches, entries, rows, value, objects,
+              list, orders, users, files]
+    description: Top-level fields that hold a lookup's results (lower case, "_" removed).
+  next_page_keys:
+    default: [nextpagetoken, nextcursor, nexttoken, nextpage, nextlink, '@odata.nextlink', nextpageurl,
+              nextcontinuationtoken, links.next, paging.next, responsemetadata.nextcursor,
+              pagination.nextcursor, meta.nextcursor]
+    description: Fields that point to a next page; an empty page with one of these is not empty.
+  blank_results:
+    default: ['', '{}', 'null', 'none']
+    description: Results (lower case, trimmed) that count as blank from a read or pure call.
+  ack_pattern:
+    default: "\\bno (matching |such )?(results?|matches|records?|items?|entries|orders?|documents?|data|hits|rows|files|users?)\\b|\\bnothing (was |is )?(found|returned|matched)|(could not|couldn't|could n't|unable to|did not|didn't|cannot|can't) (find|locate)|\\bfound no(thing)?\\b|\\bnot found\\b|\\bno .{0,40}(was|were) found|\\b(0|zero) (results|matches|records)|\\bdoes(n't| not) exist|\\breturned (no|nothing|empty)"
+    description: Answer text that says nothing was found (RE2, lower case).
+  tool_call_reasons:
+    default: [tool_calls, tool_call, tool_use, function_call]
+    description: Finish reasons that mean the model asked for tools.
+
+when:
+  span: invoke_agent
+  window: per_trace_id
+  condition:
+    sequence:
+      - span: execute_tool
+        empty_result:
+          succeeded: true
+          side_effect_not_in: [write, irreversible]
+          any:
+            - field: trustabl.tool.error_class
+              eq: empty
+            - result_lists_empty: {from: gen_ai.tool.call.result, list_keys: list_keys, unless_next_page: next_page_keys}
+            - result_blank: {from: gen_ai.tool.call.result, side_effect_in: [read, pure]}
+        no_later_span:
+          span: execute_tool
+          with_same: gen_ai.tool.name
+          non_empty_result: true
+      - run_answered:
+          root_status_not: ERROR
+          exit_reason_in: ['', final_answer]
+          last_inference: {after_previous: true, status_not: ERROR, not_asking_tools: tool_call_reasons,
+                           text_not_matching: ack_pattern}
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.tool.call.result
+  - gen_ai.output.messages
+  - trustabl.tool.error_class
+  - gen_ai.agent.id
+
+shadow: true

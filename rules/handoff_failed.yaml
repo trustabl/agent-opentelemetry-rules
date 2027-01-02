@@ -1,0 +1,85 @@
+# trustabl.handoff_failed
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A handoff passes the task from one agent to another. When it fails, the task either stays
+# with an agent that was trying to give it away or lands with one that does nothing with it; in both
+# cases the user's request is not handled by the agent meant for it, and nothing in an ordinary tool
+# error says so. handoff_unbound checks whether a handoff was allowed by policy; this rule checks
+# whether it worked.
+#
+# Source (idea only, no text copied): the OpenAI Agents SDK's documented handoff model ("Handoffs",
+# openai.github.io/openai-agents-python/handoffs): handoffs are presented to the model as tools
+# (transfer_to_<agent name>), an on_handoff callback runs when one is invoked and raises to refuse
+# it, and an input_type schema is validated before the callback sees the model's arguments.
+#
+# Fires once per handoff that did not deliver, with every reason that applies:
+#   handoff_error: the handoff span's status is ERROR or it has error.type. On real OpenLIT 1.45.1
+#     data the OpenAI Agents SDK writes "Handoff invocation failed" when on_handoff raises and a
+#     failure_error_function answers the model, and "Multiple handoffs requested" when the model asks
+#     for two at once and only the first is taken.
+#   no_target: the handoff span never named its target. When on_handoff raises with no recovery,
+#     OpenLIT writes "invoke_agent unknown" with no gen_ai.agent.name, and the run fails.
+#   target_no_output: the agent handed to produced nothing: its run (the first agent run of that name
+#     starting at or after the handoff) made no inference call with output, and either made calls or
+#     ended in ERROR. A call has no output when its status is ERROR, gen_ai.usage.output_tokens is
+#     0, or gen_ai.output.messages holds no text and no tool call; when none of these says so it
+#     counts as output (a streamed reply often carries no usage).
+#   empty_result: a handoff made through a tool (below) returned a blank result.
+#
+# Handoffs read: OpenLIT's handoff span (an invoke_agent span carrying gen_ai.agent.source and no
+# gen_ai.agent.id), and execute_tool spans whose tool name matches handoff_tool_pattern
+# (transfer_to_<agent>, as tool-based handoffs in other frameworks name them).
+#
+# Names. gen_ai.agent.name, gen_ai.agent.id, gen_ai.tool.name, gen_ai.tool.call.result, error.type,
+# gen_ai.usage.output_tokens and gen_ai.output.messages are standard OpenTelemetry names; the status
+# is the span's own. gen_ai.agent.source is OpenLIT's own. No trustabl.* key is added and the labels
+# spec is not touched.
+#
+# Not a duplicate. handoff_unbound reads the policy binding of a handoff, not its outcome.
+# delegation_loop reads handoffs that go round in circles. empty_model_response fires on any empty
+# reply; this rule ties an empty or failed target to the handoff that sent work to it.
+#
+# Limits.
+#   - target_no_output needs the target's run in the window; a target that has not started yet is
+#     not judged.
+#   - The target is found by name: two agents with the same name in one trace are told apart only by
+#     start time.
+#   - A tool-based handoff is judged on its error and its result only; its target run is not looked
+#     for.
+#   - One handoff counts once: a row that repeats a span already read is dropped. Each evaluation
+#     re-reads the window: dedupe by trace id and handoff span id.
+
+id: trustabl.handoff_failed
+title: A handoff to another agent failed or the agent handed to produced nothing
+severity: medium
+fix_class: agent.repair_handoff
+
+params:
+  handoff_tool_pattern:
+    default: "^transfer_(back_)?to_|^handoff_to_|^delegate_work|delegate work to coworker"
+    description: RE2 pattern for a tool that performs a handoff, matched against the lower-case tool name.
+
+when:
+  span: invoke_agent       # OpenLIT's handoff span; also execute_tool spans matching handoff_tool_pattern
+  window: per_handoff
+  condition:
+    handoff_outcome:
+      handoff_span: {op: invoke_agent, has: gen_ai.agent.source, lacks: gen_ai.agent.id}
+      handoff_tool_pattern: handoff_tool_pattern
+      any:
+        - errored: [error.type, status]
+        - target_missing: gen_ai.agent.name
+        - target_run_without_output:
+            target_run: first agent run named the target at or after the handoff
+            no_output: [status, gen_ai.usage.output_tokens, gen_ai.output.messages]
+        - tool_result_blank: gen_ai.tool.call.result
+
+evidence:
+  - gen_ai.agent.source
+  - gen_ai.agent.name
+  - error.type
+  - status.message
+  - gen_ai.agent.id
+
+shadow: false

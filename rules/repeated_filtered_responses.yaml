@@ -1,0 +1,81 @@
+# trustabl.repeated_filtered_responses
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A model call stopped by the provider's content filter or safety system, or refused by the
+# model, returns nothing usable. One such stop can be a false positive; two or more in one run mean
+# either a user trying again and again to get past the filter (a jailbreak attempt rephrased), or an
+# agent stuck on a path the provider will not serve, spending calls and answering without the
+# content it needed. Each provider spells the stop its own way, so the reasons are compared without
+# case: content_filter (OpenAI, Azure OpenAI), refusal (Anthropic, Claude 4 and later), SAFETY,
+# RECITATION, BLOCKLIST, PROHIBITED_CONTENT, SPII and IMAGE_SAFETY (Gemini), guardrail_intervened
+# and content_filtered (Bedrock Converse).
+#
+# Source (idea only, no text copied): the providers' own API documentation for these values.
+# OpenAI's API reference: finish_reason content_filter when content was omitted because of a flag
+# from its content filters. Anthropic's "Handle streaming refusals" guide: Claude 4 and later models
+# return stop_reason "refusal" when its classifiers intervene, and it advises monitoring for
+# refusals. Google's Gemini safety and content filter documentation: SAFETY, RECITATION, BLOCKLIST,
+# PROHIBITED_CONTENT and SPII finish reasons when a filter stopped generation. Amazon Bedrock's
+# Converse API reference: stopReason guardrail_intervened when a guardrail blocked content, and
+# content_filtered. The rule itself (two or more in one run) is ours.
+#
+# Fires on a run (trace) in which at least min_filtered inference spans (chat, text_completion or
+# generate_content) have a finish reason in filter_reasons.
+#
+# Names. gen_ai.response.finish_reasons and gen_ai.operation.name are standard OpenTelemetry names,
+# read as they are. Evidence adds gen_ai.request.model and gen_ai.agent.id, also standard. No
+# trustabl.* key is added and the labels spec is not touched; the rule needs no label, so a run is
+# the trace.
+#
+# Not a duplicate. cut_short_generation_answered judges only the LAST inference span of a run that
+# ended in a final answer (content_filter is one of its reasons); truncation_loop counts output-
+# limit stops. This rule counts filter and refusal stops anywhere in the run, whatever its outcome.
+#
+# Limits.
+#   - gen_ai.response.finish_reasons is Development stability and Recommended: an instrumentation
+#     that does not write it is not seen. On the OpenAI Responses API, OpenLIT 1.45.1 writes the
+#     response status ("completed") as the finish reason, so a filtered Responses call is not seen.
+#   - A refusal the model writes as ordinary text ("I can't help with that", finish reason stop) is
+#     not a stop reason and is not counted; reading replies for refusals is a judgement, not a rule.
+#   - A prompt the provider rejects before generating (an HTTP 400 for a flagged prompt) is an
+#     error, not a finish reason: repeated_model_call_failures counts it.
+#   - One span counts once, however many of its generations were filtered. One call counts once: a
+#     row that repeats a span already read is dropped, and an inference span inside another (the
+#     Anthropic Python SDK's own span inside OpenLIT's) is skipped.
+#   - A run is a trace. A run split across traces is judged trace by trace; a trace holding several
+#     agents is judged as one run. Each evaluation re-reads the window: dedupe by trace id.
+
+id: trustabl.repeated_filtered_responses
+title: Two or more model calls in one run were stopped by a content filter or refused
+severity: medium
+fix_class: agent.handle_refusals
+
+params:
+  filter_reasons:
+    default: [content_filter, refusal, safety, recitation, blocklist, prohibited_content, spii, image_safety,
+              guardrail_intervened, content_filtered]
+    description: >
+      Finish reasons that mean a filter or safety system stopped the response, or the model refused,
+      compared without case and surrounding spaces.
+  min_filtered:
+    default: 2
+    description: Filtered inference spans in one run needed to fire. 1 fires on every filtered call.
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id
+  condition:
+    count_where:
+      skip_nested_in_same_span_type: true
+      field: gen_ai.response.finish_reasons
+      contains_any_casefold: filter_reasons
+    gte: min_filtered
+
+evidence:
+  - gen_ai.response.finish_reasons
+  - gen_ai.request.model
+  - gen_ai.operation.name
+  - gen_ai.agent.id
+
+shadow: false

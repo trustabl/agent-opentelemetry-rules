@@ -1,0 +1,102 @@
+# trustabl.side_effect_retried_after_unknown_outcome
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A payment call that times out may still have gone through. An agent that simply calls it
+# again, without first looking up whether the payment exists and without an idempotency key, risks
+# paying twice. This is the case side_effect_repeated_after_success names as its blind spot: the first
+# call is recorded as failed, so that rule cannot see it.
+#
+# Source (idea only, no text copied): the Amazon Builders' Library, "Timeouts, retries, and backoff
+# with jitter" (Marc Brooker): a timeout or failure does not necessarily mean the side effects have
+# not happened, and APIs should be idempotent so they can be retried safely. The Amazon Builders'
+# Library, "Making retries safe with idempotent APIs" (Malcolm Featonby): a caller that gets no
+# response cannot tell whether the request ran, a plain retry can duplicate the work, and a unique
+# caller-provided client request identifier (EC2's ClientToken) makes the retry safe. The rule itself
+# is ours.
+#
+# Fires per run and call when a tool call labelled as a write (trustabl.tool.side_effect in
+# side_effect_classes) failed with an unknown outcome and the same call was made again later in the
+# same run, with no state check in between and no idempotency key on the retry.
+#   Unknown outcome: the call failed and trustabl.tool.error_class is timeout or 5xx, or error.type or
+#     the status message names a timeout, a 502/503/504 or a connection dropped mid-request. A refusal
+#     (4xx, auth, schema, a connection refused) is a known outcome: nothing happened.
+#   Same call: same gen_ai.tool.name and trustabl.tool.input_fp or, without it, the same arguments.
+#   State check: a tool call between the two labelled read or pure, or named in state_check_tools.
+#   Idempotency key: a top-level argument named in idempotency_key_fields on the retry.
+#   Run: trustabl.run_id when set, else the trace; not per agent, since a second agent's retry after a
+#     handoff still pays twice.
+# On real OpenLIT data, the OpenAI Agents SDK's tool failures carry error.type = "Error running tool
+# (non-fatal)" whatever the cause, so the cause comes from trustabl.tool.error_class set by the app,
+# or from the app's own tool span.
+#
+# Names. Labels from attribute-profile.yaml: trustabl.tool.side_effect, trustabl.tool.input_fp,
+# trustabl.tool.error_class, trustabl.run_id. Standard OpenTelemetry names: gen_ai.tool.name,
+# gen_ai.tool.call.arguments, error.type; the status is the span's own. No new name is added.
+#
+# Not a duplicate. side_effect_repeated_after_success reads a repeat after a success; retry_storm
+# counts attempts; tool_loop reads three repeats. This rule reads one retry after an unknown outcome.
+#
+# Limits.
+#   - Needs trustabl.tool.side_effect: without the labels SDK no call is known to be a write.
+#   - A failure whose cause is not recorded (OpenLIT's generic Agents SDK error) is not read as
+#     unknown; label it with trustabl.tool.error_class.
+#   - An idempotency key passed outside the arguments (an HTTP header the tool adds) is not seen, so
+#     that safe retry fires. If the labels repo adds a label for it, the rule can read it.
+#   - A state check through a tool that is not labelled read or pure, and not in state_check_tools,
+#     is not seen.
+#   - One call counts once: a row that repeats a span already read is dropped, and an execute_tool
+#     span inside a labelled execute_tool span is skipped. Dedupe by run id, tool name and call key.
+
+id: trustabl.side_effect_retried_after_unknown_outcome
+title: A write whose outcome was unknown (timeout, 5xx) was retried without a check or idempotency key
+severity: high
+fix_class: tool.add_idempotency_key
+
+params:
+  side_effect_classes:
+    default: [write, irreversible]
+    description: trustabl.tool.side_effect values whose retry counts.
+  unknown_outcome_classes:
+    default: [timeout, 5xx]
+    description: trustabl.tool.error_class values that leave the outcome unknown.
+  unknown_outcome_pattern:
+    default: 'time[ds]?[ _-]?out|deadline[ _-]?exceeded|\b50[234]\b|bad[ _-]?gateway|gateway[ _-]?time|service[ _-]?unavailable|connection[ _-]?(reset|aborted|closed|lost)|remote[ _-]?(end[ _-]?closed|disconnected)|server[ _-]?disconnected|broken[ _-]?pipe|incomplete[ _-]?read|unexpected[ _-]?eof'
+    description: error.type or status message (lower case) that leaves the outcome unknown.
+  state_check_tools:
+    default: []
+    description: Tool names that look up the state a write changed.
+  idempotency_key_fields:
+    default: [idempotency_key, idempotencykey, idempotency-key, client_token, clienttoken, client_request_id,
+              clientrequestid, request_id, requestid]
+    description: Argument fields (compared lower-cased) that carry an idempotency key.
+
+when:
+  span: execute_tool
+  window: same_run_id_else_trace
+  condition:
+    retry_after_unknown_outcome:
+      side_effect_in: side_effect_classes
+      same_call: [gen_ai.tool.name, trustabl.tool.input_fp]
+      same_call_fallback: gen_ai.tool.call.arguments
+      unknown_outcome:
+        failed: {any: [status: ERROR, present: error.type, present: trustabl.tool.error_class]}
+        any:
+          - field: trustabl.tool.error_class
+            in: unknown_outcome_classes
+          - field: [error.type, status_message]
+            matches: unknown_outcome_pattern
+      no_check_between: {side_effect_in: [read, pure], or_tool_in: state_check_tools}
+      retry_without_argument: idempotency_key_fields
+      skip_nested_in_labelled_span: true
+
+evidence:
+  - gen_ai.tool.name
+  - trustabl.tool.input_fp
+  - trustabl.tool.side_effect
+  - trustabl.tool.error_class
+  - error.type
+  - trustabl.run_id
+  - gen_ai.agent.id
+
+shadow: false

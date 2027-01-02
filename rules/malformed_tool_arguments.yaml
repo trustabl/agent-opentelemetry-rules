@@ -1,0 +1,82 @@
+# trustabl.malformed_tool_arguments
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. Tool arguments are JSON the model writes. When that JSON does not parse, the tool cannot run:
+# the framework returns a parse error to the model (the OpenAI Agents SDK marks the tool span
+# "Error running tool") and the model spends a turn retrying, or gives up. The usual causes are a
+# reply cut off mid-call (finish reason length), a model too small for the tool schema, or a schema
+# so large the model loses track of it.
+#
+# Source (idea only, no text copied): OpenAI, "Introducing Structured Outputs in the API"
+# (6 Aug 2024, openai.com/index/introducing-structured-outputs-in-the-api): without constrained
+# decoding a model's JSON is not guaranteed to match a tool's schema (gpt-4-0613 scored under 40%
+# on OpenAI's complex-schema eval), and strict: true on a function definition makes the arguments
+# match it. That is one fix this rule points to; a reply cut off by the token limit needs a higher
+# output limit instead.
+#
+# Fires per agent run (trace and agent) with at least min_malformed_calls tool calls whose
+# arguments are not a JSON object.
+#
+# Read from the model's reply: the tool_call parts of gen_ai.output.messages on inference spans.
+# Arguments written as a string are judged as written. Arguments written as an object whose only key
+# is "raw" holding a string are the instrumentation's own record of text it could not parse
+# (OpenLIT 1.45.1 does this for OpenAI, Anthropic, Mistral, Google AI Studio and others) and are
+# judged by that text. Any other object was parsed and is well formed. Only text that starts with {
+# or [ is judged, so a free-form tool's plain-text input, and a tool whose one parameter is named
+# raw, are not.
+#
+# Not read: gen_ai.tool.call.arguments on execute_tool spans. Frameworks write it in their own format
+# there (LangChain and CrewAI may write a Python dict or a plain string), so not-JSON there is not
+# the model's fault. On real OpenLIT data the same malformed call shows both on the chat span (as
+# {"raw": ...}) and on the OpenAI Agents SDK's tool span; reading the chat span alone counts it once.
+#
+# Names. gen_ai.output.messages and gen_ai.response.finish_reasons are standard OpenTelemetry names.
+# No trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. cascading_tool_failure and early_tool_failure read tool spans that failed, for any
+# reason; this rule reads why the call could not even start. truncation_loop counts replies cut off
+# by the token limit; a cut-off reply in the middle of a tool call fires both, and this rule's
+# finish_reasons evidence shows it.
+#
+# Limits.
+#   - Silent when content capture is off (no gen_ai.output.messages), or when OpenLIT's
+#     max_content_length cuts the attribute short (it is no longer JSON and is not read).
+#   - Arguments that parse but break the tool's schema (a missing required field, a wrong type) are
+#     well formed here; the tool's own validation error is cascading_tool_failure's.
+#   - One call counts once. A row that repeats a span already read is dropped, and an inference span
+#     whose parent is also one is skipped (the Anthropic SDK's own chat span inside OpenLIT's).
+#   - Agent: the span's gen_ai.agent.id or its nearest ancestor's; on OpenLIT a group is one agent
+#     run. A run still going can fire. Each evaluation re-reads the window: dedupe by trace id and
+#     agent id.
+#   - One malformed call fires by default, because each one is a wasted turn. A model that emits one
+#     now and then recovers; alert on the rate per model rather than on each row, or raise
+#     min_malformed_calls.
+
+id: trustabl.malformed_tool_arguments
+title: The model wrote tool arguments that are not valid JSON
+severity: medium
+fix_class: agent.validate_tool_arguments
+
+params:
+  min_malformed_calls:
+    default: 1
+    description: Tool calls with malformed arguments, in one agent run, needed to fire.
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id_and_agent_id
+  condition:
+    tool_call_arguments:
+      skip_nested_in_same_span_type: true
+      from: gen_ai.output.messages
+      malformed: true
+    gte: min_malformed_calls
+
+evidence:
+  - gen_ai.output.messages
+  - gen_ai.response.finish_reasons
+  - gen_ai.request.model
+  - gen_ai.agent.id
+
+shadow: false
