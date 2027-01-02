@@ -36,6 +36,26 @@ def openai_calls(models, stream=False):
                 c.chat.completions.create(model=m, messages=[{"role": "user", "content": "hi"}], max_tokens=64)
 
 
+def calls_tolerating_errors(models, provider="openai", retries=0, tag=""):
+    """Model calls in one run, each allowed to fail (the app catches the error and carries on), with
+    the SDK's own retries set to `retries`."""
+    if provider == "openai":
+        from openai import OpenAI
+        c = OpenAI(base_url=MOCK, max_retries=retries)
+        do = lambda m: c.chat.completions.create(model=m, messages=[{"role": "user", "content": "hi"}],
+                                                 max_tokens=64, user=NAME + tag)
+    else:
+        from anthropic import Anthropic
+        c = Anthropic(base_url=MOCK.removesuffix("/v1"), max_retries=retries)
+        do = lambda m: c.messages.create(model=m, max_tokens=64, messages=[{"role": "user", "content": "hi"}])
+    with tracer.start_as_current_span("invoke_agent e2e", attributes={"gen_ai.operation.name": "invoke_agent"}):
+        for m in models:
+            try:
+                do(m)
+            except Exception as e:
+                print(f"call failed: {type(e).__name__}")
+
+
 def anthropic_calls(models):
     from anthropic import Anthropic
     c = Anthropic(base_url=MOCK.removesuffix("/v1"))
@@ -392,6 +412,16 @@ S = {
     "cc_pay_retry": lambda: agent_run(["payflaky_invoice", "payflaky_invoice"]),
     "cc_pay_vary": lambda: agent_run(["payvary_invoice", "payvary_invoice"]),
     "cc_ghost_return_error": lambda: agent_run(["ghost_lookup", "search_ok"], return_error=True),
+    # OTEL-J: filtered or refused responses, failed model calls
+    "oa_filter2": lambda: openai_calls(["mock-filter", "mock-ok", "mock-filter"]),
+    "oa_filter1": lambda: openai_calls(["mock-filter", "mock-ok"]),
+    "an_refusal2": lambda: anthropic_calls(["claude-refusal", "claude-refusal"]),
+    "oa_429x2": lambda: calls_tolerating_errors(["mock-429", "mock-429"]),
+    "oa_429_recovered": lambda: calls_tolerating_errors(["mock-429", "mock-429", "mock-ok"]),
+    "oa_quota2": lambda: calls_tolerating_errors(["mock-quota", "mock-quota"]),
+    "an_529x2": lambda: calls_tolerating_errors(["claude-529", "claude-529"], provider="anthropic"),
+    "oa_429x1": lambda: calls_tolerating_errors(["mock-429", "mock-ok"]),
+    "oa_429_sdk_retried": lambda: calls_tolerating_errors(["mock-429once", "mock-429once"], retries=2),
     # OTEL-I: soft tool failures, empty results, next pages, retries after a timeout
     "cc_soft_fail": lambda: agent_run(["softfail_refund"]),
     "cc_soft_text": lambda: agent_run(["errtext_lookup"]),

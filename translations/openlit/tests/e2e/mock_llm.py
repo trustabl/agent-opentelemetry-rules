@@ -11,8 +11,11 @@ The model name picks the behaviour:
                                             transfer_to_* are handoffs and get {};
                                             badjson_*, big_*, blob_*: see tool_args
 The Responses API (/v1/responses) follows the same agent:* plans.
-Anthropic (/v1/messages): claude-length / claude-empty / claude-ok, and claude-tokens-N (a normal
-reply reporting N input tokens).
+Anthropic (/v1/messages): claude-length / claude-empty / claude-ok / claude-refusal, claude-529 (an
+overloaded error), and claude-tokens-N (a normal reply reporting N input tokens).
+OpenAI errors: mock-429 (rate limit), mock-quota (429, insufficient_quota), mock-429once (429 the first
+time each process asks, then a normal reply: the SDK's own retry recovers); mock-filter finishes with
+content_filter.
 SERVED maps a requested model to the model the reply names (a dated snapshot, or a substitute), for
 both APIs: a normal reply.
 """
@@ -87,6 +90,8 @@ class H(BaseHTTPRequestHandler):
         b = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("content-type", "application/json")
+        if code in (429, 529):
+            self.send_header("retry-after-ms", "10")
         self.send_header("content-length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
@@ -106,6 +111,16 @@ class H(BaseHTTPRequestHandler):
             return self.send(completion(model, "", "stop", 120, 0))
         if model == "mock-ok":
             return self.send(completion(model, "Done.", "stop", 120, 3))
+        if model == "mock-filter":
+            return self.send(completion(model, "", "content_filter", 120, 0))
+        if model == "mock-429" or (model == "mock-429once" and self.first_time(body)):
+            return self.send({"error": {"message": "Rate limit reached for requests", "type": "requests",
+                                        "code": "rate_limit_exceeded"}}, 429)
+        if model == "mock-429once":
+            return self.send(completion(model, "Done.", "stop", 120, 3))
+        if model == "mock-quota":
+            return self.send({"error": {"message": "You exceeded your current quota", "type": "insufficient_quota",
+                                        "code": "insufficient_quota"}}, 429)
         if model in SERVED:
             return self.send(completion(SERVED[model], "Done.", "stop", 120, 3))
         if model.startswith("agent"):
@@ -123,6 +138,16 @@ class H(BaseHTTPRequestHandler):
             return self.send(completion(model, FINAL.get(head.split("-")[-1], "Here is what I found."),
                                         "stop", prompt, 8))
         return self.send({"error": {"message": f"unknown model {model}"}}, 400)
+
+    SEEN = set()
+
+    def first_time(self, body):
+        """True the first time a request with these messages arrives (the SDK's retry repeats them)."""
+        key = json.dumps(body.get("messages"), sort_keys=True) + body.get("user", "")
+        if key in H.SEEN:
+            return False
+        H.SEEN.add(key)
+        return True
 
     def responses_api(self, body, model):
         """The OpenAI Responses API (the OpenAI Agents SDK's default model), for agent:* plans only:
@@ -165,6 +190,8 @@ class H(BaseHTTPRequestHandler):
 
     def anthropic(self, body, model):
         prompt = 120
+        if model == "claude-529":
+            return self.send({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}, 529)
         if model.startswith("claude-tokens-"):
             prompt, model_kind = int(model.rsplit("-", 1)[1]), "claude-ok"
         elif model in SERVED:
@@ -173,6 +200,7 @@ class H(BaseHTTPRequestHandler):
             model_kind = model
         stop, content, out = {"claude-length": ("max_tokens", "The plan is: first", 64),
                               "claude-empty": ("end_turn", "", 0),
+                              "claude-refusal": ("refusal", "", 0),
                               "claude-ok": ("end_turn", "Done.", 3)}[model_kind]
         self.send({"id": "msg_1", "type": "message", "role": "assistant", "model": model,
                    "content": [{"type": "text", "text": content}] if content else [],

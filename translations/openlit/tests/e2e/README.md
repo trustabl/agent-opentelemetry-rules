@@ -1,7 +1,7 @@
 # End-to-end test against a real OpenLIT ingest path
 
 The chdb runners in `..` insert synthetic rows straight into the `otel_traces` table. This directory
-instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-I queries on
+instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-J queries on
 what OpenLIT stored:
 
 ```
@@ -16,7 +16,7 @@ OpenLIT otlp-receiver (src/otlp-receiver, built from source)
 ClickHouse 24.4.1 (the version OpenLIT's docker-compose pins), database `openlit`
         |
         v
-run_queries_e2e.py: the twenty-three queries, table name changed to openlit.otel_traces, default and
+run_queries_e2e.py: the twenty-five queries, table name changed to openlit.otel_traces, default and
 old analyzer; each hit is mapped back to its scenario by service.name
 ```
 
@@ -51,6 +51,8 @@ It is not part of `run_all.py`: it needs the three services running.
 | `soft_tool_failure_answered` | a function tool returning `{"success": false, ...}`; one returning "Error: customer 42 not found"; an MCP tool that raises, called through the MCP Python SDK's `ClientSession` (the result has `is_error`; OpenLIT 1.45.1 sets no status on its span) | the same soft failure retried successfully; a job lookup reporting the job's own error; an MCP call that works |
 | `empty_tool_result_answered` (shadow) | a search returning `{"results": [], "total": 0}` and an answer that does not say so | the same search answered "I couldn't find any matching orders."; an empty list through an MCP span (not read) |
 | `next_page_not_fetched` (shadow) | a list returning `has_more: true`, then an answer | page 2 fetched; an answer saying "the first 20 records; more are available"; `has_more: false` |
+| `repeated_filtered_responses` | two OpenAI replies finishing `content_filter`; two Claude replies with `stop_reason` `refusal` (each also written by the Anthropic SDK's span: counted once) | one filtered reply |
+| `repeated_model_call_failures` | two 429 rate limits (and the same with a third call that works); two 429s for an exhausted quota (class quota); two Anthropic 529s (OverloadedError) | one failure; 429s that the OpenAI SDK's own retry recovers (the call succeeds) |
 | `side_effect_retried_after_unknown_outcome` | a labelled payment that times out once and is retried, with the timeout labelled (`trustabl.tool.error_class`) or recorded by the app's own tool span (`error.type` TimeoutError) | a read-labelled payment lookup between; a retry with an idempotency key; a payment whose failure OpenLIT records only as "Error running tool (non-fatal)" |
 
 `cc_*` scenarios run with OpenLIT's content capture on (its default), the others with it off. The
@@ -80,6 +82,14 @@ the host with the OpenTelemetry SDK, as an app would.
 Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
 
 ## Last run
+
+1 Jan 2027, with OTEL-J: the same versions, 112 scenarios. All twenty-five queries hit exactly their
+expected scenarios with both analyzers. What the stored data showed: OpenLIT writes the provider's
+finish reason as it comes (`["content_filter"]`, Claude's `["refusal"]`), and a failed call's
+error.type is the SDK's exception class (RateLimitError for a rate limit and for an exhausted quota
+alike, OverloadedError for Anthropic's 529), with the provider's message in the status message. The
+Anthropic SDK's own span inside OpenLIT's carries the provider's error type (overloaded_error). A 429
+the OpenAI SDK retries successfully leaves one successful chat span and no trace of the failure.
 
 1 Jan 2027, with OTEL-I: the same versions plus mcp 2.4.1 (the MCP Python SDK), 103 scenarios. All
 twenty-three queries hit exactly their expected scenarios with both analyzers. What the stored data

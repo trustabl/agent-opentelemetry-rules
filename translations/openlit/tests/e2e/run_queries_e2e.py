@@ -1,4 +1,4 @@
-"""Run the twenty-three OTEL-D/E/F/G/H/I OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
+"""Run the twenty-five OTEL-D/E/F/G/H/I/J OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
 compare each query's hits (mapped to scenario = service.name) with the expected set.
 The only edit to each query is the table name (OpenLIT's default database is `openlit`)."""
 import json
@@ -108,6 +108,12 @@ EXPECT = {
     # lookup between; cc_pay_idem: the retry carries an idempotency key; cc_pay_retry: OpenLIT's
     # generic error says nothing about a timeout (all silent).
     "side_effect_retried_after_unknown_outcome": {"cc_pay_timeout", "cc_pay_host_timeout"},
+    # OTEL-J. oa_filter1: one filtered reply (silent). an_refusal2: Claude's stop_reason refusal; each
+    # call is also written by the Anthropic SDK's own span inside OpenLIT's (counted once).
+    "repeated_filtered_responses": {"oa_filter2", "an_refusal2"},
+    # oa_429x1: one failure (silent). oa_429_sdk_retried: the SDK's own retry recovers each 429, so the
+    # call succeeds and nothing failed is recorded (silent).
+    "repeated_model_call_failures": {"oa_429x2", "oa_429_recovered", "oa_quota2", "an_529x2"},
 }
 bad = 0
 for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):
