@@ -1,0 +1,110 @@
+# trustabl.soft_tool_failure_answered
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. Many tool failures never raise. An MCP server reports them inside a successful result
+# (isError: true); an API answers 200 with {"success": false} or {"ok": false, "error": ...}; a
+# function tool returns the text "Error: ...". The instrumentation then records a normal tool span,
+# with no error.type, and the run's answer says the refund went through. tool_error_result_answered
+# reads error.type, so it does not see these. On OpenLIT 1.45.1 with the MCP Python SDK 2.x the gap
+# is concrete: OpenLIT checks the result's isError attribute, which the SDK now calls is_error, so the
+# MCP span it writes has no error status at all; only the payload it records says the call failed.
+#
+# Source (idea only, no text copied): the Model Context Protocol specification, Tools, "Error
+# Handling" (modelcontextprotocol.io/specification/2025-06-18/server/tools): tool execution errors
+# (API failures, invalid input data, business logic errors) are reported in tool results with
+# isError: true, not as protocol errors; the same page asks clients to validate tool results before
+# passing them to the model. open-telemetry/semantic-conventions-genai PR #759 (merged 2026-12-04):
+# a failure returned in the result should set error.type on execute_tool, because such failures
+# "look like successes today"; this rule covers instrumentations that do not do that yet. The rule
+# itself (an answer after a failure the span does not show) is ours.
+#
+# Fires per run (trace) and tool when a tool call failed in a way error.type does not show, no later
+# call of the same tool succeeded, and the run then answered.
+#   Soft failure, on a tool call with no error.type: the span's status is ERROR; or
+#     trustabl.tool.error_class is set (to anything but empty, which is empty_tool_result_answered's);
+#     or the recorded result says it failed: top-level isError / is_error true, success or ok false,
+#     an error envelope (error is an object or a non-empty string and the object carries nothing but
+#     envelope fields), or text starting "Error:", "Failed:", "Exception:" or a Python traceback.
+#   Tool calls: execute_tool spans with no error.type, and MCP tools/call spans that are not
+#     execute_tool spans (mcp.method.name = tools/call, or OpenLIT's mcp.operation.name = tools_call),
+#     whatever their error.type: the MCP Python SDK's own span sets error.type = tool_error and no
+#     rule reads it.
+#   Answered: the run finished (its root span is stored) without an error, its
+#     trustabl.exit_reason is absent or final_answer, and its last model call came after the failure,
+#     did not fail and did not ask for tools.
+#
+# Names. Standard OpenTelemetry names: gen_ai.tool.name, gen_ai.tool.call.result, error.type,
+# gen_ai.response.finish_reasons, gen_ai.output.messages, mcp.method.name, span status. OpenLIT's MCP
+# span fields: mcp.operation.name, mcp.request.payload, mcp.response.payload. Labels read when present
+# (attribute-profile.yaml): trustabl.tool.error_class, trustabl.exit_reason. No new name is added.
+#
+# Not a duplicate. tool_error_result_answered reads execute_tool spans with error.type set; this rule
+# reads only those without it, and MCP spans that are not execute_tool spans. One failure fires one
+# of the two, never both. cut_short_generation_answered reads the model's last call, not tools.
+#
+# Limits.
+#   - The result test needs content capture (OpenLIT's default). With it off, only the status and the
+#     label are read.
+#   - A tool whose job is to report another thing's failure (a job-status lookup returning
+#     {"job": 7, "status": "failed", "error": "OOM"}) is not an error envelope and stays silent; set
+#     failed_statuses only if your tools wrap their own failures in a status field.
+#   - The rule cannot tell whether the answer admitted the failure ("the refund could not be made").
+#     It fires on a failure the run never resolved with the same tool.
+#   - Run-level, like tool_error_result_answered: a sub-agent's unresolved failure counts when the
+#     run then answered.
+
+id: trustabl.soft_tool_failure_answered
+title: Run answered after a tool call that failed without error.type and was never redone successfully
+severity: medium
+fix_class: agent.handle_tool_errors
+
+params:
+  failed_statuses:
+    default: []
+    description: Values of a top-level "status" field in a result that mean the call itself failed.
+  envelope_keys:
+    default: [error, errors, message, code, status, statuscode, detail, details, type, title, iserror,
+              ok, success, requestid, traceid, content, structuredcontent, meta, resulttype]
+    description: Top-level fields an error envelope may carry beside error (lower case, "_" removed).
+  text_error_pattern:
+    default: '^(error|failed|failure|exception)\s*[:!-]|^traceback \(most recent call last\)'
+    description: Plain-text result that reports a failure (lower case, start of the text).
+  tool_call_reasons:
+    default: [tool_calls, tool_call, tool_use, function_call]
+    description: Finish reasons that mean the model asked for tools.
+
+when:
+  span: invoke_agent
+  window: per_trace_id
+  condition:
+    sequence:
+      - span: [execute_tool, mcp_tools_call]
+        soft_failure:
+          without: error.type          # on execute_tool spans only
+          any:
+            - status: ERROR
+            - field: trustabl.tool.error_class
+              not_in: [empty]
+            - result_reports_failure:
+                from: [gen_ai.tool.call.result, mcp.response.payload]
+                json_top_level: {is_error: true, success: false, ok: false, error_envelope: envelope_keys,
+                                 status_in: failed_statuses}
+                text_pattern: text_error_pattern
+        no_later_span:
+          span: [execute_tool, mcp_tools_call]
+          with_same: gen_ai.tool.name
+          succeeded: true
+      - run_answered:
+          root_status_not: ERROR
+          exit_reason_in: ['', final_answer]
+          last_inference: {after_previous: true, status_not: ERROR, not_asking_tools: tool_call_reasons}
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.tool.call.result
+  - mcp.response.payload
+  - trustabl.tool.error_class
+  - trustabl.exit_reason
+
+shadow: false

@@ -1,0 +1,86 @@
+# trustabl.next_page_not_fetched
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. List and search APIs return one page and a pointer to the next (has_more, next_page_token,
+# nextCursor, @odata.nextLink). An agent that answers from the first page presents part of the list
+# as the whole of it: "you have 20 open invoices" when there are 60. Nothing fails, so no other rule
+# sees it.
+#
+# Source (idea only, no text copied): Google API Improvement Proposals, AIP-158 Pagination
+# (google.aip.dev/158): an empty next_page_token is the only way an API communicates the end of a
+# collection, and a page may hold fewer results than asked for, even none, before the end. The Model
+# Context Protocol specification, Pagination (modelcontextprotocol.io/specification/2025-11-25/server/
+# utilities/pagination): a response carries nextCursor when more results exist, and clients treat a
+# missing nextCursor as the end. So a short page proves nothing; only the pointer does. The rule
+# itself is ours.
+#
+# SHADOW. Often the first page is all the user asked for ("my latest order"). The rule stays silent
+# when the answer says the list is partial ("the first 20", "more are available"), and fires
+# otherwise; how often that still fires on correct runs is not known.
+#
+# Fires per run (trace) and tool when a successful tool result said there were more pages, the same
+# tool was not called again afterwards, and the run then answered without saying the list was partial.
+#   More pages: a JSON result with, at the top level or one object down, a more_keys field set to
+#     true (has_more, is_truncated, pageInfo.hasNextPage) or a next_page_keys field holding a
+#     non-empty string (next_page_token, nextCursor, @odata.nextLink, links.next,
+#     response_metadata.next_cursor, ...). MCP's nextCursor counts even when "".
+#   Fetched: any later call of the same tool, whatever it returned; the cursor is not checked.
+#   Answered: as in soft_tool_failure_answered, and the last answer's text does not match
+#     partial_pattern.
+#
+# Names. Standard OpenTelemetry names: gen_ai.tool.name, gen_ai.tool.call.result, error.type,
+# gen_ai.response.finish_reasons, gen_ai.output.messages, span status. Label read when present:
+# trustabl.exit_reason. No new name is added.
+#
+# Limits.
+#   - Needs content capture (OpenLIT's default); with it off the rule is silent.
+#   - Pagination carried in HTTP headers (Link, X-Next-Page) is not in the result and is missed.
+#   - Pointers nested deeper than one object are not read.
+#   - The partial-answer test is English phrasing.
+
+id: trustabl.next_page_not_fetched
+title: Run answered from the first page of a tool result that said more pages exist
+severity: low
+fix_class: tool.follow_pagination
+
+params:
+  more_keys:
+    default: [hasmore, istruncated, moreresults, pagination.hasmore, meta.hasmore, pageinfo.hasnextpage]
+    description: Boolean fields that mean more pages exist (lower case, "_" removed, nested joined with ".").
+  next_page_keys:
+    default: [nextpagetoken, nextcursor, nexttoken, nextpage, nextlink, '@odata.nextlink', nextpageurl,
+              nextcontinuationtoken, links.next, paging.next, responsemetadata.nextcursor,
+              pagination.nextcursor, pagination.nextpagetoken, meta.nextcursor, pageinfo.endcursor]
+    description: String fields that hold the next page's token or link.
+  partial_pattern:
+    default: "\\b(first|top|latest|most recent) (page|\\d+|few|ten|twenty|fifty)\\b|\\bmore (results|items|records|pages|entries|matches|rows) (are |may be )?(available|remain|exist|left|not shown)|\\bthere (are|may be|were) more\\b|\\bpartial (list|results?)\\b|\\bshowing (only )?(the )?(first|top|\\d+)|\\b(only )?(the )?first page\\b|\\bnot (the )?(full|complete) (list|set)|\\bpage 1\\b"
+    description: Answer text that says the list is partial (RE2, lower case).
+  tool_call_reasons:
+    default: [tool_calls, tool_call, tool_use, function_call]
+    description: Finish reasons that mean the model asked for tools.
+
+when:
+  span: invoke_agent
+  window: per_trace_id
+  condition:
+    sequence:
+      - span: execute_tool
+        succeeded: true
+        result_has_next_page: {from: gen_ai.tool.call.result, more_keys: more_keys, next_page_keys: next_page_keys,
+                               depth: 2}
+        no_later_span:
+          span: execute_tool
+          with_same: gen_ai.tool.name
+      - run_answered:
+          root_status_not: ERROR
+          exit_reason_in: ['', final_answer]
+          last_inference: {after_previous: true, status_not: ERROR, not_asking_tools: tool_call_reasons,
+                           text_not_matching: partial_pattern}
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.tool.call.result
+  - gen_ai.output.messages
+
+shadow: true
