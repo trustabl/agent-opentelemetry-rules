@@ -563,6 +563,33 @@ Two queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/)
 - Test: `python3 translations/openlit/tests/run_otel_batch_j_queries.py`, cases grouped by the
   reviewer questions that apply to each rule; parameter variants; both analyzers.
 
+## OTEL-K queries (usage over a limit, slow tool calls and runs, many different tool calls)
+
+Three queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). All three are
+active.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `run_usage_over_limit` | [`run_usage_over_limit.sql`](run_usage_over_limit.sql) | no |
+| `slow_tool_or_run` | [`slow_tool_or_run.sql`](slow_tool_or_run.sql) | no |
+| `tool_call_volume_high` | [`tool_call_volume_high.sql`](tool_call_volume_high.sql) | no |
+
+- `run_usage_over_limit` follows `truncation_loop`: inference spans (and embeddings) per trace, an
+  inference span inside another skipped, `LIMIT 1 BY TraceId, SpanId`. It sums input and output
+  tokens (the deprecated `prompt_tokens` / `completion_tokens` when the current names are absent) and
+  `gen_ai.usage.cost` for spans in `cost_currency` or with no currency; `over` names the limit passed.
+- `slow_tool_or_run` reads spans that ended inside the lookback (`Timestamp` + `Duration`), whenever
+  they started, up to `longest_span_s` earlier; only traces holding a span at least as long as the
+  smallest limit are read in full. Tool calls are grouped as in the OTEL-I queries (the outermost
+  span of the same tool is the call). It returns one row per slow call (`kind` tool) or run (`kind`
+  run).
+- `tool_call_volume_high` groups tool calls the same way, per trace and agent, and counts distinct
+  (tool name, arguments) keys, a call with no arguments recorded being distinct; traces with a span
+  matching `ceiling_error_pattern` (step_ceiling's) are left out. `top_tools` gives the five most
+  called tools.
+- Test: `python3 translations/openlit/tests/run_otel_batch_k_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
+
 ## OTL-124 queries (agent output display)
 
 Two queries, one SQL file each, from Research Randy SCOPE-073 (OTL-124). Rule files are in
