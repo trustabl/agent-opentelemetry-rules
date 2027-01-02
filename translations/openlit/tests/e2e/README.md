@@ -1,7 +1,7 @@
 # End-to-end test against a real OpenLIT ingest path
 
 The chdb runners in `..` insert synthetic rows straight into the `otel_traces` table. This directory
-instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-H queries on
+instead sends real spans through OpenLIT's own ingest and then runs the OTEL-D to OTEL-I queries on
 what OpenLIT stored:
 
 ```
@@ -16,7 +16,7 @@ OpenLIT otlp-receiver (src/otlp-receiver, built from source)
 ClickHouse 24.4.1 (the version OpenLIT's docker-compose pins), database `openlit`
         |
         v
-run_queries_e2e.py: the nineteen queries, table name changed to openlit.otel_traces, default and
+run_queries_e2e.py: the twenty-three queries, table name changed to openlit.otel_traces, default and
 old analyzer; each hit is mapped back to its scenario by service.name
 ```
 
@@ -48,12 +48,17 @@ It is not part of `run_all.py`: it needs the three services running.
 | `tool_result_requests_credentials` (shadow) | a tool result asking for the API key and `.env` file; a documentation page saying "paste your API key" (why it is shadow) | a sign-in page ("Enter your password") |
 | `side_effect_repeated_after_success` | a labelled payment made twice with the same input | one payment; a payment that fails once and is retried; two different payments |
 | `oversized_tool_result` (shadow) | a 43,220-character export | ordinary results |
+| `soft_tool_failure_answered` | a function tool returning `{"success": false, ...}`; one returning "Error: customer 42 not found"; an MCP tool that raises, called through the MCP Python SDK's `ClientSession` (the result has `is_error`; OpenLIT 1.45.1 sets no status on its span) | the same soft failure retried successfully; a job lookup reporting the job's own error; an MCP call that works |
+| `empty_tool_result_answered` (shadow) | a search returning `{"results": [], "total": 0}` and an answer that does not say so | the same search answered "I couldn't find any matching orders."; an empty list through an MCP span (not read) |
+| `next_page_not_fetched` (shadow) | a list returning `has_more: true`, then an answer | page 2 fetched; an answer saying "the first 20 records; more are available"; `has_more: false` |
+| `side_effect_retried_after_unknown_outcome` | a labelled payment that times out once and is retried, with the timeout labelled (`trustabl.tool.error_class`) or recorded by the app's own tool span (`error.type` TimeoutError) | a read-labelled payment lookup between; a retry with an idempotency key; a payment whose failure OpenLIT records only as "Error running tool (non-fatal)" |
 
 `cc_*` scenarios run with OpenLIT's content capture on (its default), the others with it off. The
 badjson runs also fire `early_tool_failure` (their first tool call fails), and the max-turns runs
 fire the shadow `tool_thrashing` (they alternate two tools). In OTEL-H, a handoff target that replies
 with nothing also fires `empty_model_response`, and the payment that fails once fires
-`early_tool_failure`. The expected sets include them.
+`early_tool_failure`; in OTEL-I so do the payments that time out once. The expected sets include
+them. `mcp_server.py` is the MCP server the MCP scenarios start (MCP Python SDK 2.x).
 
 Tool spans for the three tool rules come from OpenLIT's OpenAI Agents instrumentation (failed tools
 carry `error.type = "Error running tool (non-fatal)"`). The credential and skill spans are made by
@@ -66,7 +71,7 @@ the host with the OpenTelemetry SDK, as an app would.
 2. OpenLIT's receiver from `openlit/openlit` `src/otlp-receiver`:
    `OTLP_STATS_ADDR=off INIT_DB_DATABASE=openlit ./otlp-receiver` (listens on :4318; without an API
    key it writes to `INIT_DB_*` and creates the tables itself).
-3. `pip install openlit openai anthropic openai-agents` and the labels SDK
+3. `pip install openlit openai anthropic openai-agents mcp` and the labels SDK
    (`pip install ../agent-reliability-otel-labels/python`).
 4. `python mock_llm.py 8765 &`, then `for s in $(python scenario.py --list); do python scenario.py $s; done`.
 5. `python run_queries_e2e.py` (exit 0 when every query hits exactly its expected scenarios;
@@ -75,6 +80,17 @@ the host with the OpenTelemetry SDK, as an app would.
 Settings: `E2E_MOCK_URL`, `E2E_OTLP_ENDPOINT`, `E2E_CLICKHOUSE_URL`, `E2E_DATABASE`.
 
 ## Last run
+
+1 Jan 2027, with OTEL-I: the same versions plus mcp 2.4.1 (the MCP Python SDK), 103 scenarios. All
+twenty-three queries hit exactly their expected scenarios with both analyzers. What the stored data
+showed: with the MCP Python SDK 2.x, OpenLIT's MCP span ("mcp tools/call") sets no error status when
+a tool fails, because OpenLIT checks the result's isError and the SDK now calls it is_error; the
+failure is only in mcp.response.payload. OpenLIT writes a second "mcp tools/call" span inside the
+first with a placeholder payload, and the SDK's own span ("MCP send tools/call <tool>", deeper down)
+is ERROR with error.type tool_error; none of them is an execute_tool span. Through the OpenAI Agents
+SDK an MCP tool error raises, and the execute_tool span carries the SDK's generic error.type. That
+generic text ("Error running tool (non-fatal)") is all OpenLIT records for any Agents SDK tool failure,
+timeouts included; the result reads "An error occurred while running the tool."
 
 30 Dec 2026, with OTEL-H: the same versions, 87 scenarios. All nineteen queries hit exactly their
 expected scenarios with both analyzers. What the stored data showed: OpenLIT marks a handoff span

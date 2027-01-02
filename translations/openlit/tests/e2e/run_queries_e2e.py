@@ -1,4 +1,4 @@
-"""Run the nineteen OTEL-D/E/F/G/H OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
+"""Run the twenty-three OTEL-D/E/F/G/H/I OpenLIT queries against the real pipeline's ClickHouse 24.4 server and
 compare each query's hits (mapped to scenario = service.name) with the expected set.
 The only edit to each query is the table name (OpenLIT's default database is `openlit`)."""
 import json
@@ -38,9 +38,11 @@ EXPECT = {
     "cascading_tool_failure": {"ag_cascade", "ag_sub_streak"},
     # OTEL-G's badjson runs: the first tool call fails on its malformed arguments, so this rule fires
     # beside malformed_tool_arguments (ag_badjson_nocap too, which needs no content capture).
-    # OTEL-H's cc_pay_retry: its first payment fails once (then the retry works), so this fires too.
+    # OTEL-H's cc_pay_retry: its first payment fails once (then the retry works), so this fires too,
+    # and so do OTEL-I's payments that time out once.
     "early_tool_failure": {"ag_early", "ag_recover", "ag_one_tool", "ag_cascade", "ag_sub_streak",
-                           "ag_host_dup", "ag_badjson_nocap", "cc_badjson_agent", "cc_rs_badjson", "cc_pay_retry"},
+                           "ag_host_dup", "ag_badjson_nocap", "cc_badjson_agent", "cc_rs_badjson", "cc_pay_retry",
+                           "cc_pay_timeout", "cc_pay_timeout_checked", "cc_pay_idem", "cc_pay_host_timeout"},
     # lb_creds2_dup: two reads, one exported twice (silent).
     "repeated_credential_reads": {"lb_creds3"},
     "skill_digest_unverified": {"acs_false"},
@@ -90,6 +92,22 @@ EXPECT = {
     # cc_pay_once, cc_pay_retry (fails once, then works), cc_pay_vary (different payments): silent.
     "side_effect_repeated_after_success": {"cc_pay_twice"},
     "oversized_tool_result": {"cc_big_result"},
+    # OTEL-I. cc_soft_fail: a function tool returns {"success": false, ...}; cc_soft_text: "Error: ...";
+    # cc_mcp_error: an MCP tool raises, the result has is_error (OpenLIT 1.45.1 sets no status on its
+    # span with the MCP Python SDK 2.x). cc_soft_resolved: the retry worked; cc_job_status: a job
+    # lookup reporting the job's own error; cc_mcp_ok (all silent).
+    "soft_tool_failure_answered": {"cc_soft_fail", "cc_soft_text", "cc_mcp_error"},
+    # cc_empty_ack: the answer says nothing was found (silent). cc_mcp_ok's empty list comes through
+    # an MCP span, which this rule does not read (silent).
+    "empty_tool_result_answered": {"cc_empty"},
+    # cc_paged_fetched: page 2 fetched; cc_paged_partial: the answer says it is partial;
+    # cc_last_page: has_more false (all silent).
+    "next_page_not_fetched": {"cc_paged"},
+    # cc_pay_timeout: the app labels the timeout (error_class); cc_pay_host_timeout: the app's own tool
+    # span records error.type TimeoutError inside OpenLIT's. cc_pay_timeout_checked: a read-labelled
+    # lookup between; cc_pay_idem: the retry carries an idempotency key; cc_pay_retry: OpenLIT's
+    # generic error says nothing about a timeout (all silent).
+    "side_effect_retried_after_unknown_outcome": {"cc_pay_timeout", "cc_pay_host_timeout"},
 }
 bad = 0
 for setting in ("", " SETTINGS allow_experimental_analyzer = 0"):

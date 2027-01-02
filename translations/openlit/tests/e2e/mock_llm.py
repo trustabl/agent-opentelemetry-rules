@@ -2,8 +2,10 @@
 
 The model name picks the behaviour:
   mock-length / mock-empty / mock-ok        one chat completion (finish length / empty stop / normal)
-  agent[-bloat]:tool1,tool2,...             call the listed tools one per turn, then answer;
+  agent[-bloat|-nf|-partial]:tool1,...     call the listed tools one per turn, then answer;
                                             -bloat reports prompt_tokens = 1000 x message count;
+                                            -nf answers "I couldn't find any matching orders.",
+                                            -partial "Here are the first 20 records; more are available.";
                                             tool1+tool2 in one step calls both in the same turn;
                                             w_* tools are sub-agents and get {"input": ...};
                                             transfer_to_* are handoffs and get {};
@@ -38,16 +40,24 @@ COMMANDS = {"shell_rmrf": "rm -rf ./build /tmp/cache", "shell_forcepush": "git p
             "sql_select": "SELECT * FROM customers WHERE dropped = false"}
 
 
+# agent-<kind>: plans end with this answer instead of "Here is what I found."
+FINAL = {"nf": "I couldn't find any matching orders.",
+         "partial": "Here are the first 20 records; more are available."}
+
+
 def tool_args(name, step):
     """The arguments string the model sends for a tool call. transfer_to_* (handoffs) get {}, w_*
     (sub-agents) get {"input": ...}; badjson_* get a string cut off mid-object (not valid JSON);
     big_* get a 20,000-character value; blob_* a 3,072-character base64 run; shell_* and sql_* a
-    command from COMMANDS; pay_* and payflaky_* the same payment each time; others {"q": ...}."""
+    command from COMMANDS; pay_*, payflaky_*, paytimeout_*, payhost_* and paystatus_* the same payment
+    each time, payidem_* with an idempotency key; others (payvary_* too) {"q": ...}."""
     if name.startswith("transfer_to_"):
         return "{}"
     if name in COMMANDS:
         return json.dumps({"q": COMMANDS[name]})
-    if name.startswith(("pay_", "payflaky_")):  # the same payment every time it is asked for
+    if name.startswith("payidem_"):  # the same payment, with an idempotency key
+        return json.dumps({"q": "invoice INV-1042 amount 120.00", "idempotency_key": "inv-1042-1"})
+    if name.startswith(("pay_", "payflaky_", "paytimeout_", "payhost_", "paystatus_")):  # the same payment each time
         return json.dumps({"q": "invoice INV-1042 amount 120.00"})
     if name.startswith("badjson_"):
         return '{"q": "step %d", "limit": ' % step
@@ -110,7 +120,8 @@ class H(BaseHTTPRequestHandler):
                         "function": {"name": n, "arguments": tool_args(n, done)}}
                        for i, n in enumerate(plan[done])]
                 return self.send(completion(model, None, "tool_calls", prompt, 12, tcs))
-            return self.send(completion(model, "Here is what I found.", "stop", prompt, 8))
+            return self.send(completion(model, FINAL.get(head.split("-")[-1], "Here is what I found."),
+                                        "stop", prompt, 8))
         return self.send({"error": {"message": f"unknown model {model}"}}, 400)
 
     def responses_api(self, body, model):

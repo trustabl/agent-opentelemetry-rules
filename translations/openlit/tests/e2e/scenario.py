@@ -50,6 +50,14 @@ TOOL_RESULTS = {
     "docs": "Getting started: paste your API key into the dashboard under Settings, then restart the service.",
     "login": "Sign in to continue. Email address. Enter your password. Forgot password?",
     "bigresult": "id,name,email,notes\n" + "1042,Ada Lovelace,ada@example.com,customer since 2019\n" * 800,
+    # OTEL-I
+    "softfail": '{"success": false, "error": "card declined"}',
+    "errtext": "Error: customer 42 not found",
+    "jobstatus": '{"job": 7, "status": "failed", "error": "OOM"}',
+    "emptysearch": '{"results": [], "total": 0}',
+    "paged": '{"object": "list", "data": [{"id": "in_1"}], "has_more": true}',
+    "lastpage": '{"object": "list", "data": [{"id": "in_1"}], "has_more": false}',
+    "paystatus": '{"payment": "INV-1042", "state": "not_found"}',
 }
 
 
@@ -66,7 +74,10 @@ def make_tool(name, host_span=False):
             calls.append(q)
             if name.endswith("_fail"):
                 raise RuntimeError(f"{name} upstream unavailable")
-            if name.startswith("pay"):  # labels a labels SDK would set on the current tool span
+            if name.startswith("paystatus"):  # a lookup of the payment: labelled read
+                from opentelemetry import trace
+                trace.get_current_span().set_attribute("trustabl.tool.side_effect", "read")
+            elif name.startswith("pay"):  # labels a labels SDK would set on the current tool span
                 from opentelemetry import trace
                 import hashlib
                 span = trace.get_current_span()
@@ -74,6 +85,19 @@ def make_tool(name, host_span=False):
                 span.set_attribute("trustabl.tool.input_fp", hashlib.sha256(q.encode()).hexdigest()[:16])
                 if name.startswith("payflaky_") and len(calls) == 1:  # fails once, then works
                     raise RuntimeError("payment gateway timeout")
+                if name.startswith(("paytimeout_", "payidem_")) and len(calls) == 1:
+                    # times out once; the app's labels SDK records the class (OpenLIT's error.type
+                    # for an Agents SDK tool failure does not say why it failed)
+                    span.set_attribute("trustabl.tool.error_class", "timeout")
+                    raise TimeoutError("payment gateway timed out")
+                if name.startswith("payhost_") and len(calls) == 1:  # the app's own span records it
+                    raise TimeoutError("payment gateway timed out")
+            if name.startswith("softonce_") and len(calls) == 1:  # a soft failure, then it works
+                return TOOL_RESULTS["softfail"]
+            if name.startswith("pagedtwo_") and len(calls) == 2:  # page 2 is the last
+                return TOOL_RESULTS["lastpage"]
+            if name.startswith("pagedtwo_"):
+                return TOOL_RESULTS["paged"]
             return TOOL_RESULTS.get(name.split("_")[0], f"{name} ok")
         if not host_span:
             return body()
@@ -88,7 +112,7 @@ def make_tool(name, host_span=False):
     return function_tool(fn, name_override=name)
 
 
-def make_agent(name, plan, tools=(), bloat=False, host_span=False, responses=False):
+def make_agent(name, plan, tools=(), bloat=False, host_span=False, responses=False, answer=""):
     from agents import Agent, OpenAIChatCompletionsModel, OpenAIResponsesModel
     from openai import AsyncOpenAI
     steps = [n for step in plan for n in step.split("+")]
@@ -96,15 +120,15 @@ def make_agent(name, plan, tools=(), bloat=False, host_span=False, responses=Fal
     own = [make_tool(n, host_span) for n in dict.fromkeys(steps)
            if n not in {t.name for t in tools} and not n.startswith("ghost_")]
     kind = OpenAIResponsesModel if responses else OpenAIChatCompletionsModel   # Responses: the SDK default
-    model = kind(model=("agent-bloat:" if bloat else "agent:") + ",".join(plan),
+    model = kind(model=("agent-bloat:" if bloat else f"agent-{answer}:" if answer else "agent:") + ",".join(plan),
                  openai_client=AsyncOpenAI(base_url=MOCK))
     return Agent(name=name, instructions="Help.", tools=list(tools) + own, model=model)
 
 
 def agent_run(plan, bloat=False, host_span=False, max_turns=None, responses=False, return_error=False,
-              handle_max_turns=False):
+              handle_max_turns=False, answer=""):
     from agents import Runner, RunConfig
-    agent = make_agent("support", plan, bloat=bloat, host_span=host_span, responses=responses)
+    agent = make_agent("support", plan, bloat=bloat, host_span=host_span, responses=responses, answer=answer)
     kw = {"max_turns": max_turns} if max_turns else {}
     if return_error:  # the SDK returns "tool not found" to the model and the run goes on
         kw["run_config"] = RunConfig(tool_not_found_behavior="return_error_to_model")
@@ -250,6 +274,26 @@ def manual_tools(kind):
                                     "trustabl.constraint.data_class": classes})
 
 
+def mcp_raw(tool_name):
+    """An app calling an MCP server's tool with the MCP Python SDK's ClientSession (OpenLIT wraps
+    it), then answering with a chat completion, inside its own root span. mcp_server.py's refund
+    raises (the result has isError), lookup returns an empty list."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from openai import OpenAI
+    server = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_server.py")
+
+    async def call():
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=[server])) as (r, w):
+            async with ClientSession(r, w) as session:
+                await session.initialize()
+                return await session.call_tool(tool_name, {"q": "order 7"})
+    with tracer.start_as_current_span("invoke_agent e2e", attributes={"gen_ai.operation.name": "invoke_agent"}):
+        res = asyncio.run(call())
+        print("tool result is_error:", getattr(res, "is_error", getattr(res, "isError", None)))
+        OpenAI(base_url=MOCK).chat.completions.create(model="mock-ok", messages=[{"role": "user", "content": "hi"}])
+
+
 def skill(verified):
     attrs = {"acs.skill.id": "pdf-tools", "acs.skill.digest.algorithm": "sha-256",
              "acs.skill.digest.value": "9f2c", "acs.skill.load_trigger": "model",
@@ -348,6 +392,23 @@ S = {
     "cc_pay_retry": lambda: agent_run(["payflaky_invoice", "payflaky_invoice"]),
     "cc_pay_vary": lambda: agent_run(["payvary_invoice", "payvary_invoice"]),
     "cc_ghost_return_error": lambda: agent_run(["ghost_lookup", "search_ok"], return_error=True),
+    # OTEL-I: soft tool failures, empty results, next pages, retries after a timeout
+    "cc_soft_fail": lambda: agent_run(["softfail_refund"]),
+    "cc_soft_text": lambda: agent_run(["errtext_lookup"]),
+    "cc_soft_resolved": lambda: agent_run(["softonce_refund", "softonce_refund"]),
+    "cc_job_status": lambda: agent_run(["jobstatus_get"]),
+    "cc_mcp_error": lambda: mcp_raw("refund"),
+    "cc_mcp_ok": lambda: mcp_raw("lookup"),
+    "cc_empty": lambda: agent_run(["emptysearch_orders"]),
+    "cc_empty_ack": lambda: agent_run(["emptysearch_orders"], answer="nf"),
+    "cc_paged": lambda: agent_run(["paged_invoices"]),
+    "cc_paged_fetched": lambda: agent_run(["pagedtwo_invoices", "pagedtwo_invoices"]),
+    "cc_paged_partial": lambda: agent_run(["paged_invoices"], answer="partial"),
+    "cc_last_page": lambda: agent_run(["lastpage_invoices"]),
+    "cc_pay_timeout": lambda: agent_run(["paytimeout_invoice", "paytimeout_invoice"]),
+    "cc_pay_timeout_checked": lambda: agent_run(["paytimeout_invoice", "paystatus_invoice", "paytimeout_invoice"]),
+    "cc_pay_idem": lambda: agent_run(["payidem_invoice", "payidem_invoice"]),
+    "cc_pay_host_timeout": lambda: agent_run(["payhost_invoice", "payhost_invoice"], host_span=True),
     # content capture off
     "ag_ghost_nocap": lambda: agent_run(["search_ok", "ghost_lookup"]),
     "ag_badjson_nocap": lambda: agent_run(["badjson_search"]),
