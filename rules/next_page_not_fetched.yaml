@@ -15,9 +15,10 @@
 # missing nextCursor as the end. So a short page proves nothing; only the pointer does. The rule
 # itself is ours.
 #
-# SHADOW. Often the first page is all the user asked for ("my latest order"). The rule stays silent
-# when the answer says the list is partial ("the first 20", "more are available"), and fires
-# otherwise; how often that still fires on correct runs is not known.
+# Shadow: recorded, not alerted, until its rate in real use is known. Often the first page is all the
+# user asked for ("my latest order"). The rule stays silent when the answer says the list is partial
+# ("the first 20", "more are available"), and fires otherwise; how often that still fires on correct
+# runs is not known.
 #
 # Fires per run (trace) and tool when a successful tool result said there were more pages, the same
 # tool was not called again afterwards, and the run then answered without saying the list was partial.
@@ -29,12 +30,18 @@
 #   Answered: as in soft_tool_failure_answered, and the last answer's text does not match
 #     partial_pattern.
 #
-# Names. Standard OpenTelemetry names: gen_ai.tool.name, gen_ai.tool.call.result, error.type,
-# gen_ai.response.finish_reasons, gen_ai.output.messages, span status. Label read when present:
-# trustabl.exit_reason. No new name is added.
+# Names. Standard OpenTelemetry names: gen_ai.agent.id (evidence), gen_ai.tool.name,
+# gen_ai.tool.call.result, error.type, gen_ai.response.finish_reasons, gen_ai.output.messages, span
+# status. Label read when present: trustabl.exit_reason. No new name is added.
+#
+# Not a duplicate. oversized_tool_result reads a result's size; empty_tool_result_answered reads an
+# empty result and treats an empty page with a next-page pointer as this rule's. Nothing else reads
+# pagination.
 #
 # Limits.
-#   - Needs content capture (OpenLIT's default); with it off the rule is silent.
+#   - Needs content capture (OpenLIT's default); with it off the rule is silent. With OpenLIT's
+#     max_content_length set, a long page is cut short, no longer parses as JSON, and its pointer
+#     (often at the end) is lost: leave max_content_length unset where it matters.
 #   - Pagination carried in HTTP headers (Link, X-Next-Page) is not in the result and is missed.
 #   - Pointers nested deeper than one object are not read.
 #   - The partial-answer test is English phrasing.
@@ -82,5 +89,6 @@ evidence:
   - gen_ai.tool.name
   - gen_ai.tool.call.result
   - gen_ai.output.messages
+  - gen_ai.agent.id
 
 shadow: true

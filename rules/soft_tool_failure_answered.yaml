@@ -34,10 +34,11 @@
 #     trustabl.exit_reason is absent or final_answer, and its last model call came after the failure,
 #     did not fail and did not ask for tools.
 #
-# Names. Standard OpenTelemetry names: gen_ai.tool.name, gen_ai.tool.call.result, error.type,
-# gen_ai.response.finish_reasons, gen_ai.output.messages, mcp.method.name, span status. OpenLIT's MCP
-# span fields: mcp.operation.name, mcp.request.payload, mcp.response.payload. Labels read when present
-# (attribute-profile.yaml): trustabl.tool.error_class, trustabl.exit_reason. No new name is added.
+# Names. Standard OpenTelemetry names: gen_ai.agent.id (evidence), gen_ai.tool.name,
+# gen_ai.tool.call.result, error.type, gen_ai.response.finish_reasons, gen_ai.output.messages,
+# mcp.method.name, span status. OpenLIT's MCP span fields: mcp.operation.name, mcp.request.payload,
+# mcp.response.payload. Labels read when present (attribute-profile.yaml):
+# trustabl.tool.error_class, trustabl.exit_reason. No new name is added.
 #
 # Not a duplicate. tool_error_result_answered reads execute_tool spans with error.type set; this rule
 # reads only those without it, and MCP spans that are not execute_tool spans. One failure fires one
@@ -45,7 +46,8 @@
 #
 # Limits.
 #   - The result test needs content capture (OpenLIT's default). With it off, only the status and the
-#     label are read.
+#     label are read. With OpenLIT's max_content_length set, a long result cut short no longer parses
+#     as JSON and only the text test applies to it.
 #   - A tool whose job is to report another thing's failure (a job-status lookup returning
 #     {"job": 7, "status": "failed", "error": "OOM"}) is not an error envelope and stays silent; set
 #     failed_statuses only if your tools wrap their own failures in a status field.
@@ -106,5 +108,6 @@ evidence:
   - mcp.response.payload
   - trustabl.tool.error_class
   - trustabl.exit_reason
+  - gen_ai.agent.id
 
 shadow: false
