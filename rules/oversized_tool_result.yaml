@@ -1,0 +1,68 @@
+# trustabl.oversized_tool_result
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A tool result goes into the agent's context and is read again on every later turn. A very
+# large one (a whole table export, a full web page, an unfiltered log) costs tokens on every turn,
+# pushes earlier instructions out of the model's attention, and can overflow the context window
+# outright. It is the mirror of oversized_tool_arguments: there the model writes too much, here a
+# tool returns too much.
+#
+# Source (idea only, no text copied): OWASP Top 10 for LLM Applications 2025, LLM10 Unbounded
+# Consumption, whose mitigations include keeping inputs within reasonable size limits. Claude Code's
+# MCP documentation (code.claude.com/docs/en/mcp) warns when an MCP tool's output passes 10,000
+# tokens, for the same reason.
+#
+# Fires per agent run (trace and agent) with at least min_oversized_results tool calls whose result
+# (gen_ai.tool.call.result on an execute_tool span) is max_result_bytes long or longer. The default,
+# 32 KiB, is about 8,000 tokens of English text, close to the warning level above.
+#
+# Shadow: recorded, not alerted, until result sizes in real use are known. A tool built to return a
+# document, or a reader of large files, returns big results by design. Tune max_result_bytes to the
+# app before promoting.
+#
+# Names. gen_ai.tool.call.result and gen_ai.tool.name are standard OpenTelemetry names. No trustabl.*
+# key is added and the labels spec is not touched.
+#
+# Not a duplicate. context_bloat reads prompt growth over a run (input tokens), whatever causes it;
+# this rule names the tool calls that caused it. oversized_tool_arguments reads what the model sends.
+#
+# Limits.
+#   - Silent when content capture is off. With OpenLIT's max_content_length set the result is cut
+#     short and the large results are the ones missed: leave it unset where this rule matters.
+#   - Size is in bytes of the stored text, not tokens; non-English text and code differ.
+#   - Results recorded somewhere other than an execute_tool span (an MCP span, a retrieval span) are
+#     not read.
+#   - One result counts once. A row that repeats a span already read is dropped, and an execute_tool
+#     span inside another is skipped. Each evaluation re-reads the window: dedupe by trace id and
+#     agent id.
+
+id: trustabl.oversized_tool_result
+title: A tool returned a very large result into the agent's context
+severity: low
+fix_class: tool.paginate_or_summarize
+
+params:
+  max_result_bytes:
+    default: 32768
+    description: Results this long or longer, in bytes, count.
+  min_oversized_results:
+    default: 1
+    description: Such tool calls, in one agent run, needed to fire.
+
+when:
+  span: execute_tool
+  window: per_trace_id_and_agent_id
+  condition:
+    field_length:
+      skip_nested_in_same_span_type: true
+      field: gen_ai.tool.call.result
+      bytes_gte: max_result_bytes
+    gte: min_oversized_results
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.tool.call.result
+  - gen_ai.agent.id
+
+shadow: true   # document and file-reading tools return large results by design; see header

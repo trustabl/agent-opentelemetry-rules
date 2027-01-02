@@ -1,0 +1,94 @@
+# trustabl.served_model_mismatch
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A run can quietly continue on a different model than the one the app chose: a router's
+# fallback under rate limiting, a gateway or proxy that substitutes a model, a provider serving a
+# smaller one. Quality drops and nothing surfaces it. This rule needs no ranking of models: within
+# one call, the model that answered is not the model that was asked for. The GenAI conventions record both (semantic-conventions-genai,
+# model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d):
+# gen_ai.request.model, "The name of the GenAI model a request is being made to", and
+# gen_ai.response.model, "The name of the model that generated the response" (example
+# gpt-4-0613 for a request to gpt-4). A router's fallback (OpenRouter, LiteLLM), a gateway or proxy
+# that substitutes a model, or a provider serving a smaller model shows here even when the app asked
+# for the same model every time.
+#
+# Fires per run (trace), agent and model pair with at least one inference span (chat,
+# text_completion, generate_content) whose served model family differs from its requested model
+# family. A family is the model name reduced so that dated snapshots of one model match:
+# lower-cased; everything up to the last "/" dropped (openrouter/openai/gpt-4o, models/gemini-2.5);
+# a Bedrock region prefix dropped (us., eu., apac., us-gov., global.); one trailing version marker
+# dropped (-latest; a date such as -2024-08-06, -20250929 or @20240620, with an optional Bedrock
+# -v1:0; a four-digit -0613 or -2411; a three-digit -001; -v2:0); then a trailing -0 minor version.
+# So gpt-4o / gpt-4o-2024-08-06, claude-sonnet-4-5 / claude-sonnet-4-5-20250929 and
+# claude-opus-4-0 / claude-opus-4-20250514 match; gpt-5 / gpt-5-mini-2025-08-07 and
+# gpt-4o / claude-3-haiku do not. The -0 rule is Anthropic's alias scheme: its models overview
+# (platform.claude.com/docs/en/about-claude/models/overview, read 28 Dec 2026) lists
+# claude-opus-4-0 and claude-sonnet-4-0 as the aliases of claude-opus-4-20250514 and
+# claude-sonnet-4-20250514.
+#
+# Aliases no rule can reduce are listed in aliases, as (requested family, served family) pairs.
+# The default holds the documented ones: gpt-4-turbo-preview, whose default snapshot is
+# gpt-4-0125-preview (developers.openai.com/api/docs/models/gpt-4-turbo-preview, read 28 Dec 2026).
+# Both were reported in review of PR #27.
+#
+# Names. gen_ai.request.model, gen_ai.response.model and gen_ai.operation.name are standard
+# OpenTelemetry names, read as they are. Evidence adds gen_ai.provider.name (gen_ai.system before
+# it) and gen_ai.agent.id. No trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. service_tier_mismatch compares the requested and served service tier, not the
+# model. No rule reads gen_ai.response.model.
+#
+# Limits.
+#   - Both names must be written. gen_ai.response.model is Recommended, not Required: a call
+#     without it is skipped, not judged.
+#   - A requested name that is not a model name gives a false alarm: an Azure OpenAI deployment
+#     name (my-gpt4-prod) is sent as the model, and the reply names the model behind it. Add such
+#     pairs (requested family, served family) to aliases, keeping the defaults. So do a vendor's own
+#     aliases that the rules above do not reduce and the default list lacks (gemini-flash-latest
+#     served as gemini-2.5-flash). An alias that moves to a new model family is a real change of
+#     model and fires until the list is updated.
+#   - Not a mid-run downgrade the app makes itself. When the app asks for a cheaper model on a later
+#     call (its own retry or fallback), the requested and served models agree on every call and
+#     this rule is silent; telling a downgrade from a switch between equals needs a model ranking.
+#   - An upgrade (gpt-4o-mini asked, gpt-4o served) fires too: the model that answered is not the
+#     one asked for, whichever way.
+#   - One call counts once. A row that repeats a span already read (same trace id and span id) is
+#     dropped, and an inference span whose parent is also an inference span is skipped: the
+#     Anthropic Python SDK (2.25.0) emits its own chat span, with both model names, inside
+#     OpenLIT's.
+#   - Agent: the span's gen_ai.agent.id or its nearest ancestor's (on OpenLIT, one group per agent
+#     run); '' when none.
+#   - Each evaluation re-reads the window: dedupe by trace id, agent id and model pair.
+
+id: trustabl.served_model_mismatch
+title: The model that answered is not the model that was requested
+severity: medium
+fix_class: provider.pin_model
+
+params:
+  aliases:
+    default: [[gpt-4-turbo-preview, gpt-4-0125-preview]]
+    description: >
+      (requested family, served family) pairs that name the same model, compared after the
+      reduction in the header. The default lists documented vendor aliases the reduction cannot
+      derive; add an Azure deployment name and its model.
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id_and_agent_id
+  condition:
+    fields_differ:
+      skip_nested_in_same_span_type: true
+      left: gen_ai.request.model
+      right: gen_ai.response.model
+      normalize: model_family
+      unless_pair_in: aliases
+
+evidence:
+  - gen_ai.request.model
+  - gen_ai.response.model
+  - gen_ai.provider.name
+  - gen_ai.agent.id
+
+shadow: false

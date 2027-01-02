@@ -1,0 +1,109 @@
+# trustabl.unknown_tool_requested
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. A model that asks for a tool the agent does not have is hallucinating a capability: it
+# names a tool from its training, from an old prompt or from another agent. The OpenAI Agents SDK
+# stops the run with ModelBehaviorError ("Tool ... not found in agent ..."); other frameworks return
+# an error message to the model, which may retry or answer without the tool. Either way the agent's
+# tool list and its prompt disagree, or the model is not following the list.
+#
+# Source (idea only, no text copied): the OpenAI Agents SDK's documented behaviour ("Running
+# agents", tool_not_found_behavior, openai.github.io/openai-agents-python/running_agents): a call
+# to a function tool the current agent does not have raises ModelBehaviorError by default; with
+# return_error_to_model the SDK returns an error to the model and runs it again.
+#
+# Fires per agent run (trace and agent) in which the model asked at least min_unknown_requests
+# times for a tool the agent was not offered, counted as the larger of two readings (the same
+# request usually shows both ways, so they are not added):
+#   names: tool names an inference span asked for that are not among the tools offered;
+#   errors: spans other than execute_tool whose error.type or status message matches
+#     not_found_pattern. The OpenAI Agents SDK marks the turn "Tool not found" whether it stops the
+#     run (its default) or returns the error to the model (tool_not_found_behavior). This reading
+#     needs no content capture.
+#
+# Asked for: the names of the tool_call parts of gen_ai.output.messages (the model's reply) or, when
+# that attribute is missing, the inference span's gen_ai.tool.name split on ", " (OpenLIT writes the
+# requested names there).
+# Offered: the inference span's own gen_ai.tool.definitions when it has one; otherwise those of the
+# nearest agent span above it (a span carrying gen_ai.agent.id, gen_ai.tool.definitions or
+# gen_ai.agent.handoffs). A handoff is offered too: its agent name, and the tool the OpenAI Agents
+# SDK makes for it (transfer_to_<name>, lower-cased, other characters as _). On real OpenLIT 1.45.1
+# data the agent's invoke_agent span lists its tools (MCP tools included) when content capture is
+# on; a raw OpenAI chat span does not (OpenLIT puts the list in a log event, not on the span).
+#
+# Names. gen_ai.output.messages, gen_ai.tool.definitions and error.type are standard OpenTelemetry
+# names (GenAI semantic conventions), and the status message is the span's own status.
+# gen_ai.agent.handoffs, and gen_ai.tool.name on an inference span, are OpenLIT's own. No trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. tool_avoidance reads a run that answered without calling its expected tools;
+# cascading_tool_failure and early_tool_failure read tool spans that ran and failed. Here the tool
+# does not exist, so no execute_tool span is written at all: the evidence is only in the model's
+# reply.
+#
+# Limits.
+#   - Names need a list: when content capture is off, or the agent has no tools and no handoffs,
+#     nothing is written to compare with and the names are not judged (no row, not a pass). The
+#     errors reading still fires for a framework that marks the span (the OpenAI Agents SDK does);
+#     others are missed.
+#   - On real OpenLIT 1.45.1 data, a Responses API reply (the OpenAI Agents SDK's default model)
+#     keeps only its last function_call in gen_ai.output.messages, so an unknown tool asked for
+#     beside a known one is missing from the names; the errors reading catches it.
+#   - not_found_pattern knows the OpenAI Agents SDK's wording and common ones ("unknown tool", "no
+#     tool named"); extend it for a framework that words it differently. A tool's own "not found"
+#     error (on an execute_tool span) is not read.
+#   - A list of max_listed_tools names or more is not judged: OpenLIT 1.45.1 writes at most the
+#     first 20 tools and 20 handoffs, so a longer list is cut short.
+#   - Tools added or removed between turns (an is_enabled callable) are judged against the list the
+#     agent span holds when it ends.
+#   - Names are compared exactly (case matters, as the providers treat it).
+#   - One call counts once. A row that repeats a span already read is dropped, and an inference span
+#     whose parent is also one is skipped (the Anthropic SDK's own chat span inside OpenLIT's).
+#   - Agent: the span's gen_ai.agent.id or its nearest ancestor's; on OpenLIT a group is one agent
+#     run. A run still going can fire. Each evaluation re-reads the window: dedupe by trace id and
+#     agent id.
+
+id: trustabl.unknown_tool_requested
+title: The model asked for a tool the agent does not have
+severity: high
+fix_class: agent.align_tool_list
+
+params:
+  min_unknown_requests:
+    default: 1
+    description: Requests for tools not offered, in one agent run, needed to fire.
+  max_listed_tools:
+    default: 20
+    description: An offered list this long or longer may be cut short (OpenLIT's cap) and is not judged.
+  not_found_pattern:
+    default: "tool not found|tool [^ ]+ not found|unknown tool|no tool named"
+    description: RE2 pattern for a "no such tool" error, matched against lower-case text.
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id_and_agent_id
+  condition:
+    tool_not_offered:
+      skip_nested_in_same_span_type: true
+      requested_from: gen_ai.output.messages
+      requested_fallback: gen_ai.tool.name
+      offered_from: gen_ai.tool.definitions
+      handoffs_from: gen_ai.agent.handoffs
+      handoff_tool_prefix: transfer_to_
+      max_listed: max_listed_tools
+      or_error:
+        span_not: execute_tool
+        error_fields: [error.type, status.message]
+        error_pattern: not_found_pattern
+      combine: larger
+    gte: min_unknown_requests
+
+evidence:
+  - gen_ai.output.messages
+  - gen_ai.tool.definitions
+  - error.type
+  - status.message
+  - gen_ai.request.model
+  - gen_ai.agent.id
+
+shadow: false

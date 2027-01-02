@@ -1,0 +1,84 @@
+# trustabl.oversized_tool_arguments
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. Every byte of a tool call's arguments is output the model generates and input it reads back
+# on every later turn. Very large arguments (a whole file pasted into a write call) cost tokens and
+# time and are the calls most often cut off mid-way. A long base64 run is worse: the model is
+# encoding binary data itself, which it does unreliably, and the data could have been passed by
+# reference (a path, an id, a URL). A base64 blob in a tool call to an outside destination is also
+# how data leaves an agent unread.
+#
+# Source (idea only, no text copied): OWASP Top 10 for LLM Applications 2025, LLM10 Unbounded
+# Consumption, whose mitigations include keeping inputs within reasonable size limits and
+# monitoring resource use for unusual patterns. Tool arguments are input to the tool and, read back,
+# to every later model call. The base64 check is this rule's own heuristic.
+#
+# Fires per agent run (trace and agent) with at least min_oversized_calls tool calls whose
+# arguments are max_argument_bytes long or longer, or hold a base64-like run of min_blob_chars
+# characters or more.
+#
+# Read from the model's reply: the tool_call parts of gen_ai.output.messages on inference spans,
+# the arguments text as written (or as kept by the instrumentation when it could not parse it). A
+# base64-like run is a stretch of base64 characters (standard or URL-safe) holding an upper-case
+# letter, a lower-case letter and a digit, read after JSON line-break escapes are removed so base64
+# wrapped at 76 characters reads as one run. A long identifier, a hex digest or one repeated
+# character is not base64.
+#
+# Shadow: recorded, not alerted, until the sizes in real use are known. A coding agent's write_file
+# call carries a whole file by design, and an upload tool may take base64 because its API asks for
+# it. Tune max_argument_bytes and min_blob_chars to the app before promoting.
+#
+# Names. gen_ai.output.messages is a standard OpenTelemetry name. No trustabl.* key is added and the
+# labels spec is not touched.
+#
+# Not a duplicate. context_bloat reads prompt growth over a run (input tokens); this rule reads
+# single tool calls, whatever the prompt. credential_in_span_attributes looks for secrets, not size.
+#
+# Limits.
+#   - Silent when content capture is off. With OpenLIT's max_content_length set the attribute is
+#     cut short, is no longer JSON and is not read, so the calls this rule looks for are the ones
+#     it misses: leave max_content_length unset where this rule matters.
+#   - Size is the arguments text as stored: an object the instrumentation parsed is measured as its
+#     JSON text, a few bytes off the model's own spacing.
+#   - Hex, and base64 broken by other characters, are not read as blobs.
+#   - One call counts once. A row that repeats a span already read is dropped, and an inference span
+#     whose parent is also one is skipped (the Anthropic SDK's own chat span inside OpenLIT's).
+#   - Agent: the span's gen_ai.agent.id or its nearest ancestor's; on OpenLIT a group is one agent
+#     run. A run still going can fire. Each evaluation re-reads the window: dedupe by trace id and
+#     agent id.
+
+id: trustabl.oversized_tool_arguments
+title: The model put a very large payload or a base64 blob in tool arguments
+severity: low
+fix_class: tool.pass_by_reference
+
+params:
+  max_argument_bytes:
+    default: 16384
+    description: Arguments this long or longer, in bytes, count.
+  min_blob_chars:
+    default: 1024
+    description: A base64-like run this long or longer counts.
+  min_oversized_calls:
+    default: 1
+    description: Such tool calls, in one agent run, needed to fire.
+
+when:
+  span: inference          # gen_ai.operation.name in chat, text_completion, generate_content
+  window: per_trace_id_and_agent_id
+  condition:
+    tool_call_arguments:
+      skip_nested_in_same_span_type: true
+      from: gen_ai.output.messages
+      any:
+        bytes_gte: max_argument_bytes
+        base64_run_gte: min_blob_chars
+    gte: min_oversized_calls
+
+evidence:
+  - gen_ai.output.messages
+  - gen_ai.request.model
+  - gen_ai.agent.id
+
+shadow: true   # a write_file or upload tool carries large or base64 arguments by design; see header

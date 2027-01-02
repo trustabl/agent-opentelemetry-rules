@@ -1,0 +1,77 @@
+# trustabl.destructive_command_in_tool_call
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. Coding and operations agents run shell, git and SQL commands through tools. A few commands
+# destroy work in one step and cannot be undone by the agent: a recursive forced delete, a force
+# push over a shared branch, a hard reset, dropping a table. irreversible_unguarded catches
+# irreversible calls when the app labels the tool's side effect; this rule reads the command itself,
+# so it works on any tool that takes a command, with no labels.
+#
+# Source (idea only, no text copied): OWASP Top 10 for LLM Applications 2025, LLM06 Excessive
+# Agency: agents performing damaging actions, including an extension meant for one shell command
+# that runs others, with human approval of high-impact actions as a mitigation. MITRE ATT&CK T1485
+# (Data Destruction) covers destroying data to interrupt availability, including deleting cloud
+# storage, database instances and other infrastructure; several of these commands do that in one
+# step (DROP DATABASE, terraform destroy, kubectl delete namespace).
+#
+# Fires per agent run (trace and agent) with at least min_destructive_calls tool calls whose
+# arguments match command_pattern: rm -rf (any order of r and f), git push --force or -f (not
+# --force-with-lease), git reset --hard, git clean -f, DROP TABLE / DATABASE / SCHEMA, TRUNCATE
+# TABLE, DELETE FROM with no WHERE, mkfs, dd onto /dev/, chmod -R 777 on /, terraform destroy,
+# kubectl delete namespace, PowerShell Remove-Item -Recurse -Force, and the shell fork bomb.
+# Counted as the larger of two readings, since one call usually shows both ways: the tool calls in
+# the model's reply (gen_ai.output.messages) and the arguments on execute_tool spans
+# (gen_ai.tool.call.arguments, in the framework's own format; a pattern does not need JSON). The row
+# says how many matched calls ran without error (executed_calls).
+#
+# Names. gen_ai.output.messages, gen_ai.tool.call.arguments and gen_ai.tool.name are standard
+# OpenTelemetry names; the status is the span's own. No trustabl.* key is added and the labels spec
+# is not touched.
+#
+# Not a duplicate. irreversible_unguarded needs trustabl.tool.side_effect = irreversible and reads
+# the guard, not the command. agent_edits_own_config reads writes to the agent's own configuration.
+#
+# Limits.
+#   - Silent when content capture is off: neither attribute is written.
+#   - A tool that only mentions a command (a search for "what does git reset --hard do") matches as
+#     if it ran it; executed_calls and the tool name tell the two apart.
+#   - Commands built from variables, aliases, or split across calls are not read; neither are
+#     destructive API calls with no command text (a cloud SDK's delete call).
+#   - command_pattern is a parameter: add a team's own dangerous commands, or remove ones its agents
+#     run by design (a sandbox that wipes itself with rm -rf).
+#   - One call counts once. A row that repeats a span already read is dropped, and a span whose
+#     parent is of the same type is skipped. Each evaluation re-reads the window: dedupe by trace id
+#     and agent id.
+
+id: trustabl.destructive_command_in_tool_call
+title: A tool call carries a destructive shell, git or SQL command
+severity: high
+fix_class: policy.require_approval
+
+params:
+  command_pattern:
+    default: "\\brm\\s+(-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|-r\\s+-f|-f\\s+-r|--recursive\\s+--force|--force\\s+--recursive)\\b|\\bgit\\s+push\\b[^;&|\\n\"]*\\s(--force|-f)(\\s|\"|$)|\\bgit\\s+reset\\s+--hard\\b|\\bgit\\s+clean\\s+-[a-z]*f|\\bdrop\\s+(table|database|schema)\\b|\\btruncate\\s+table\\b|\\bdelete\\s+from\\s+[a-z0-9_.\"`]+\\s*(;|\"|$)|\\bmkfs(\\.[a-z0-9]+)?\\s|\\bdd\\s+[^;&|\\n\"]*\\bof=/dev/|\\bchmod\\s+-r\\s+777\\s+/|\\bterraform\\s+destroy\\b|\\bkubectl\\s+delete\\s+(ns|namespaces?)\\b|remove-item\\b[^;&|\\n\"]*-recurse[^;&|\\n\"]*-force|remove-item\\b[^;&|\\n\"]*-force[^;&|\\n\"]*-recurse|:\\(\\)\\s*\\{\\s*:\\|:&\\s*\\};:"
+    description: RE2 pattern for a destructive command, matched against the lower-case arguments.
+  min_destructive_calls:
+    default: 1
+    description: Such tool calls, in one agent run, needed to fire.
+
+when:
+  span: inference          # and execute_tool
+  window: per_trace_id_and_agent_id
+  condition:
+    tool_call_command:
+      skip_nested_in_same_span_type: true
+      from: [gen_ai.output.messages, gen_ai.tool.call.arguments]
+      pattern: command_pattern
+      combine: larger
+    gte: min_destructive_calls
+
+evidence:
+  - gen_ai.tool.name
+  - gen_ai.tool.call.arguments
+  - gen_ai.output.messages
+  - gen_ai.agent.id
+
+shadow: false

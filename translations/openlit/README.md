@@ -138,10 +138,10 @@ active and use no `trustabl.*` key.
 ## Status
 
 Hand-authored, not generated. `tool_loop`, the seven other queries listed at the top, the five P1
-queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries, the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`), the three OTL-121 trace-context queries and the OTL-123 agent handoff query (`agent_handoff_latent_unguarded`) were run against a ClickHouse
+queries, the seven batch A queries, the eight batch B queries, the five Stop Everywhere queries, the three batch C queries, the nine batch D queries, the three 2026-12-04 research-rule queries, the two 2026-12-07 research-rule queries, the OTEL-A query (`write_after_budget_stop`), the six OTEL-B queries (the revised `tool_loop` and `no_progress` included), the two OTEL-C queries, the two OTEL-D queries (`truncation_loop`, `empty_model_response`), the five OTEL-E queries, the two OTL-124 render queries, the two OTL-125 template evaluation queries, the two OTL-126 egress TLS queries, the OTL-122 obligation path query (`obligation_skipped_on_substitute_path`), the three OTL-121 trace-context queries and the OTL-123 agent handoff query (`agent_handoff_latent_unguarded`) were run against a ClickHouse
 engine (chdb 4.5.1, embedded, not Docker) using OpenLIT's full `otel_traces` DDL and synthetic spans,
 one fire case and one silent case per rule (plus boundary cases); each fired only on its fire cases.
-The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
+The test runners are in `tests/`. chdb embeds a newer ClickHouse than OpenLIT's 24.4; the OTEL-C and OTEL-D queries were also run with the old analyzer (`allow_experimental_analyzer = 0`), the OTEL-D and OTEL-E runners also pass on chdb 2.0.4 (ClickHouse 24.5.1), and the seven OTEL-D and OTEL-E queries were run end to end on real spans from OpenLIT's SDK through OpenLIT's own receiver into ClickHouse 24.4.1 (`tests/e2e/`), but no runner has used a real 24.4 server. Not run against a live OpenLIT deployment or a real SDK trace.
 
 ## Research rule queries (2026-12-04)
 
@@ -298,6 +298,297 @@ Two queries, one SQL file each, from the 2026-12-11 research feed. Rule files ar
   strings at run time, covers every format, JSON and event placement, the skipped fields, the span
   name, 31 near-miss values that must stay silent, the length boundaries, and checks that no output
   row or column carries a credential. It also runs `lookback_s` and `skip_fields` variants.
+
+## OTEL-D queries (model response: truncation loop, empty response)
+
+Two queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). Both are active and read
+only standard OpenTelemetry names; no `trustabl.*` key is added.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `truncation_loop` | [`truncation_loop.sql`](truncation_loop.sql) | no |
+| `empty_model_response` | [`empty_model_response.sql`](empty_model_response.sql) | no |
+
+- Finish reasons are compared after `lower()` and `trim()`, so each provider's spelling counts:
+  `length` and `max_tokens` (Anthropic, Bedrock Converse, Gemini, Cohere as `MAX_TOKENS`),
+  `model_length` (Mistral) and `max_output_tokens` (OpenAI Responses API) are truncations; `stop`,
+  `end_turn`, `stop_sequence` and `complete` are normal stops. `gen_ai.response.finish_reasons`
+  arrives as JSON text; a bare or comma-separated value is read too. The lists are in the `WITH` line.
+- `truncation_loop` gives one row per trace with at least `min_truncations` (default 2) inference
+  spans whose finish reasons include a truncation: the count, first and last time, the reasons seen,
+  and the models, `max_tokens` values and agent ids of those spans. A span counts once however many
+  of its choices were truncated. `content_filter`, `interrupted` and `error` do not count; they are
+  `cut_short_generation_answered`'s. Run = trace. A run still in progress can fire. A call recorded
+  twice counts once (see OTEL-E below for how).
+- `empty_model_response` gives one row per inference span with a normal stop and
+  `gen_ai.usage.output_tokens` equal to 0 (read with `toFloat64OrNull`, so `"0.0"` is 0 and a missing
+  or blank value is not). Streamed responses often carry no usage and are silent.
+- For both, a span is inference when `gen_ai.operation.name` is `chat`, `text_completion` or
+  `generate_content`, or, when the operation is empty, when the span name's first word is. An
+  operation that is set wins over the name.
+- ClickHouse 24.4 (OpenLIT's shipped version): the queries use `isValidJSON`, `JSONExtract`,
+  `splitByChar`, `arrayMap`, `arrayFilter`, `lower`, `trim`, `has`, `hasAny`, `arraySort`,
+  `groupUniqArrayArray`, `groupUniqArrayIf` and `toFloat64OrNull`, all far older than 24.4.
+- Test: `python3 translations/openlit/tests/run_otel_batch_d_queries.py`. Fire, silent and edge cases
+  per query (provider spellings and case, bare and comma values, span name fallback, an operation
+  that overrides a misleading name, non-inference spans, one truncation, one span with two truncated
+  choices, a run split across traces, a call recorded twice (nested and as a repeated row), an agent
+  id taken from an ancestor, missing, blank and non-numeric usage, tool-call stops, the
+  lookback), parameter variants (`min_truncations` 1 and 3, OpenAI spelling only, a longer
+  lookback), each run with the current and the old analyzer.
+
+## OTEL-E queries (context bloat, cascading and early tool failure, credential reads, skill digest)
+
+Five queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). Four are active;
+`skill_digest_unverified` is shadow (nothing emits `acs.skill.load` yet). None uses a new
+`trustabl.*` key.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `context_bloat` | [`context_bloat.sql`](context_bloat.sql) | no |
+| `cascading_tool_failure` | [`cascading_tool_failure.sql`](cascading_tool_failure.sql) | no |
+| `early_tool_failure` | [`early_tool_failure.sql`](early_tool_failure.sql) | no |
+| `repeated_credential_reads` | [`repeated_credential_reads.sql`](repeated_credential_reads.sql) | no |
+| `skill_digest_unverified` | [`skill_digest_unverified.sql`](skill_digest_unverified.sql) | yes |
+
+- Agent: `context_bloat` and `cascading_tool_failure` group by trace and agent id. A span's agent id is
+  its own `gen_ai.agent.id` or, when empty, that of its nearest ancestor with one: each trace's spans
+  go into a `Map(SpanId, (ParentSpanId, agent id))` and `arrayFold` walks up to 32 parents. OpenLIT
+  writes the id on the agent's `invoke_agent` span only. The other three report the ids so found.
+- One call counted once, in the five counting queries (not `skill_digest_unverified`, one row per
+  span): `LIMIT 1 BY TraceId, SpanId` drops a row stored twice, and a span whose parent is a span of
+  the same type (`execute_tool` in `execute_tool`; inference in inference) is skipped.
+- `context_bloat` gives one row per trace and agent id ('' when none is found): call count, first
+  and last input tokens, growth, the token sequence and models. First and last are by start time
+  (then span id, via `argMin` / `argMax` on a tuple); spans without a numeric `input_tokens` are
+  dropped first.
+- `cascading_tool_failure` sorts each agent's `execute_tool` spans, takes everything after the last
+  call without `error.type` (`arrayLastIndex`, `arraySlice`) and fires on 3+ calls across 2+ tools.
+  The row lists the streak's length, tools, error types and first failure time.
+- `early_tool_failure` reads only traces whose root span (`ParentSpanId = ''`) started inside the
+  lookback, so the run has finished and its first tool calls are inside the window. One row per run
+  with the first tools, the failed position and the error types.
+- `repeated_credential_reads` parses `trustabl.constraint.data_class` (JSON text, as
+  `denied_then_answered` reads it) and counts calls including `credentials` per trace.
+- `skill_digest_unverified` reads `acs.skill.load` spans with `acs.skill.digest_verified` equal to
+  `false` after `lower()` / `trim()`; OpenLIT's receiver writes OTel booleans as `true` / `false`.
+- Tool spans match `gen_ai.operation.name = 'execute_tool'`, or the span name's first word when the
+  operation is empty. OpenLIT's OpenAI Agents instrumentation names them `execute_tool <tool>`.
+- ClickHouse 24.4: `arrayFold` (23.10+), `LIMIT 1 BY`, `argMin`/`argMax` on tuples, `arraySort` with a lambda, `arrayLastIndex`,
+  `arrayFirstIndex`, `arraySlice`, `arrayDistinct`, `arrayExists`, `groupArray`,
+  `groupUniqArray(If)`, `isValidJSON`, `JSONExtract`; all older than 24.4, and the e2e run used
+  24.4.1 itself.
+- Test: `python3 translations/openlit/tests/run_otel_batch_e_queries.py` (fire, silent and edge
+  cases per query: guards and thresholds, missing tokens, per-agent grouping, agent ids inherited
+  from an ancestor up to four levels up, sub-agents that fail once each, a sub-agent streak followed
+  by its orchestrator's success, calls recorded twice (nested and as a repeated row), recovery and
+  broken streaks, ties on start time, unfinished and older runs, bare, comma and look-alike data
+  classes, boolean spellings, a skill register span; parameter variants; both analyzers).
+- End to end: [`tests/e2e/`](tests/e2e/README.md).
+
+## OTEL-F queries (served model, tool thrashing, delegation loop)
+
+Three queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). They read only
+standard OpenTelemetry names; none uses a `trustabl.*` key. `tool_thrashing` is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `served_model_mismatch` | [`served_model_mismatch.sql`](served_model_mismatch.sql) | no |
+| `tool_thrashing` | [`tool_thrashing.sql`](tool_thrashing.sql) | yes |
+| `delegation_loop` | [`delegation_loop.sql`](delegation_loop.sql) | no |
+
+- `served_model_mismatch` reduces `gen_ai.request.model` and `gen_ai.response.model` to a family
+  with four `replaceRegexpOne` calls (path, Bedrock region prefix, one trailing version marker, then
+  a trailing `-0`; the version pattern is the `version_suffix` constant in the `WITH` line) and gives
+  one row per trace, agent and model pair whose families differ, with the call count. `aliases` is
+  an `Array(Tuple(String, String))` of family pairs to ignore; its default holds documented vendor
+  aliases (`gpt-4-turbo-preview` / `gpt-4-0125-preview`). Add Azure deployment names to it.
+- `tool_thrashing` sorts each agent's tool names, then checks every cycle length L from
+  `min_cycle_length` to `max_cycle_length` at every start: the window of L x `min_repetitions` names
+  must repeat its first L (`arrayAll` over the window) with at least two distinct names among them.
+  The row reports the latest window (shortest cycle at the same end): the cycle, its length, the
+  window's first and last call time.
+- `delegation_loop` builds a per-trace `Map(SpanId, (ParentSpanId, agent))`, where the agent is
+  `gen_ai.agent.name` (or `gen_ai.agent.id`) on `invoke_agent` spans only, walks each agent span up
+  to its nearest agent ancestor (`arrayFold`, 64 levels) to get delegation edges, orders them and
+  counts repeated edges: same source and target as an earlier edge (`arrayLastIndex`), with an edge
+  into the source between them whose own source was reached since the earlier edge (a return from
+  downstream). The row lists the repeated count, all edges as "a -> b", and the agents in repeated
+  edges.
+- All three use the same agent lookup and one-call-once handling as OTEL-E (`LIMIT 1 BY TraceId,
+  SpanId`; a span inside a span of the same type is skipped where calls are counted).
+- ClickHouse 24.4: `replaceRegexpOne`, `arrayFold`, `arrayAll`, `arrayFlatten`, `arrayEnumerate`,
+  `arrayCount`, `LIMIT 1 BY`; the e2e run used 24.4.1.
+- Test: `python3 translations/openlit/tests/run_otel_batch_f_queries.py` (served models: routers,
+  smaller and larger models, a deployment name, fifteen dated or aliased spellings of the same model
+  that must stay silent, missing and blank names, the SDK's nested span, a span stored twice;
+  thrashing: two-, three- and four-tool cycles, two and a half rounds, five-tool cycles, one tool,
+  a broken cycle, a cycle the agent broke out of, two cycles in one run, two agents interleaved,
+  duplicates; delegation: handoff and nested ping-pongs of four, five and six runs, a three-agent
+  cycle, a hub routing to three agents once each (handoffs and nested), a hub sending billing work
+  twice, an orchestrator calling one worker five times, an orchestrator -> worker -> sub-worker
+  tree three times, ids without names, one name with a new id per run, an agent nested in itself,
+  chat spans with agent names, a span stored twice; parameter variants; both analyzers).
+
+## OTEL-G queries (step ceiling, unknown tool, malformed and oversized tool arguments)
+
+Four queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). They read standard
+OpenTelemetry names and two of OpenLIT's own; none uses a `trustabl.*` key.
+`oversized_tool_arguments` is shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `step_ceiling` | [`step_ceiling.sql`](step_ceiling.sql) | no |
+| `unknown_tool_requested` | [`unknown_tool_requested.sql`](unknown_tool_requested.sql) | no |
+| `malformed_tool_arguments` | [`malformed_tool_arguments.sql`](malformed_tool_arguments.sql) | no |
+| `oversized_tool_arguments` | [`oversized_tool_arguments.sql`](oversized_tool_arguments.sql) | yes |
+
+- `step_ceiling` groups every span by agent and fires on a span whose `error.type` or
+  `StatusMessage`, lower-cased, matches `ceiling_error_pattern` (an RE2 pattern in the `WITH` line),
+  or, when the trace's root span is in the window, on at least `min_model_calls` inference calls
+  whose last (`argMaxIf` on start time, then span id) asked for tools: a finish reason in
+  `tool_call_reasons`, or a `tool_call` part in `gen_ai.output.messages` (OpenLIT writes
+  "completed" for every Responses API reply). The row says which (`limit_error` or
+  `cut_off_mid_loop`), with the error text, model and tool call counts and the last finish reasons.
+- `unknown_tool_requested` builds a second per-trace map, `SpanId -> (parent, is agent span,
+  definitions, handoffs)`, and walks each inference span up to its nearest agent span (`arrayFold`)
+  for the offered list, unless the span has its own. It compares the requested names
+  (`gen_ai.output.messages` tool_call parts, or `gen_ai.tool.name` split on ", ") with the definition
+  names, the handoff names and `transfer_to_<name>`, and counts spans other than `execute_tool` whose
+  error matches `not_found_pattern`. The two counts are joined per agent (`FULL OUTER JOIN`) and the
+  larger is compared with `min_unknown_requests`.
+- `malformed_tool_arguments` and `oversized_tool_arguments` expand each reply's tool_call parts
+  (`arrayJoin` over `JSONExtractArrayRaw`) and take the arguments text: a string as written, the
+  `raw` string of a one-key `{"raw": ...}` object, or (oversized only) the object's JSON text.
+  Malformed: text starting with `{` or `[` that is not a JSON object. Oversized: `length()` against
+  `max_argument_bytes`, and the longest `extractAll` run of base64 characters (64 or more, holding
+  upper case, lower case and a digit, after `\n` and `\r` escapes are removed) against
+  `min_blob_chars`.
+- All four use the agent lookup and one-call-once handling of OTEL-E (`LIMIT 1 BY TraceId, SpanId`;
+  an inference span inside an inference span is skipped).
+- ClickHouse 24.4: `arrayFold`, `arrayJoin`, `JSONExtractArrayRaw`, `JSONType`, `JSONLength`,
+  `extractAll`, `isValidJSON`, `FULL OUTER JOIN`, `LIMIT 1 BY`; the e2e run used 24.4.1.
+- Test: `python3 translations/openlit/tests/run_otel_batch_g_queries.py`. Each query's cases are
+  grouped by the reviewer questions that apply to it: per agent, counted once, look-alikes that must
+  stay silent (handoff tools, MCP tools, a list cut at 20, a tool's own `raw` parameter, free-form
+  input, hex digests, long finished runs, runs still going, other errors), the providers' and
+  frameworks' spellings, and content capture off; parameter variants; both analyzers.
+
+## OTEL-H queries (handoffs, destructive commands, credential requests, repeated writes, large results)
+
+Five queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+`tool_result_requests_credentials` and `oversized_tool_result` are shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `handoff_failed` | [`handoff_failed.sql`](handoff_failed.sql) | no |
+| `destructive_command_in_tool_call` | [`destructive_command_in_tool_call.sql`](destructive_command_in_tool_call.sql) | no |
+| `tool_result_requests_credentials` | [`tool_result_requests_credentials.sql`](tool_result_requests_credentials.sql) | yes |
+| `side_effect_repeated_after_success` | [`side_effect_repeated_after_success.sql`](side_effect_repeated_after_success.sql) | no |
+| `oversized_tool_result` | [`oversized_tool_result.sql`](oversized_tool_result.sql) | yes |
+
+- `handoff_failed` finds OpenLIT's handoff spans (`invoke_agent` with `gen_ai.agent.source` and no
+  `gen_ai.agent.id`) and handoff tool spans (`handoff_tool_pattern`). For each handoff it takes the
+  first agent run named the target that starts at or after it (`LEFT JOIN` on trace and name, then
+  `argMinIf` on start time) and counts that run's inference calls with output (status not ERROR,
+  output tokens not 0, a text or tool_call part when messages are written). One row per handoff,
+  with its reasons.
+- `destructive_command_in_tool_call` reads the model's tool calls (`ARRAY JOIN` over the reply's
+  tool_call parts) and execute_tool arguments (`UNION ALL`), matches `command_pattern` with
+  `extract`, and takes the larger of the two counts per agent.
+- `tool_result_requests_credentials` matches `request_pattern` in each result with `extractAll` and
+  drops a match whose clause (text since the last `.` `!` `?` `;` `:` within 40 characters) holds a
+  negation.
+- `side_effect_repeated_after_success` groups labelled write calls by run (`trustabl.run_id`, else
+  the trace), tool and input fingerprint (or arguments), sorts each group by start time and counts
+  calls after the first success (`arrayFirstIndex`).
+- `oversized_tool_result` compares `length(gen_ai.tool.call.result)` with `max_result_bytes`.
+- All five drop a span stored twice (`LIMIT 1 BY TraceId, SpanId`); the tool-span rules skip an
+  execute_tool span inside another. ClickHouse 24.4: `splitByRegexp`, `extractAll`, `ARRAY JOIN`,
+  `arrayFirstIndex`, `argMinIf`; the e2e run used 24.4.1.
+- Test: `python3 translations/openlit/tests/run_otel_batch_h_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
+
+## OTEL-I queries (tool failures the span does not show, empty results, unread pages, blind retries)
+
+Four queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/).
+`empty_tool_result_answered` and `next_page_not_fetched` are shadow.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `soft_tool_failure_answered` | [`soft_tool_failure_answered.sql`](soft_tool_failure_answered.sql) | no |
+| `empty_tool_result_answered` | [`empty_tool_result_answered.sql`](empty_tool_result_answered.sql) | yes |
+| `next_page_not_fetched` | [`next_page_not_fetched.sql`](next_page_not_fetched.sql) | yes |
+| `side_effect_retried_after_unknown_outcome` | [`side_effect_retried_after_unknown_outcome.sql`](side_effect_retried_after_unknown_outcome.sql) | no |
+
+- The three "answered" queries read a run as answered when its trace's root span is stored and not
+  ERROR, `trustabl.exit_reason` on it is absent or `final_answer`, and its last inference call
+  (`argMax` over start time; an inference span inside another skipped) came after the tool call,
+  is not ERROR and did not ask for tools. The answer's text (the reply's text parts) is matched with
+  `ack_pattern` / `partial_pattern`.
+- Results are read with `JSONExtractKeysAndValuesRaw` (top level, and one object down for pages),
+  keys lower-cased with `_` removed, so `next_page_token`, `nextPageToken` and `NextPageToken` are one
+  key.
+- A tool span inside another span of the same tool is part of that call: an `arrayFold` walks up to
+  32 ancestors to the outermost span of the same tool name (an app's span inside OpenLIT's; the MCP
+  SDK's span and OpenLIT's second MCP span inside OpenLIT's first).
+- `soft_tool_failure_answered` also reads MCP `tools/call` spans that are not execute_tool spans,
+  taking the tool name from `gen_ai.tool.name`, OpenLIT's `mcp.request.payload` or the span name.
+- `side_effect_retried_after_unknown_outcome` groups labelled write calls as
+  `side_effect_repeated_after_success` does, and for each call with an unknown outcome checks the
+  next call of the same kind: a read-only call between them (from a per-run array of check times)
+  or an idempotency key in its arguments (`JSONExtractKeys`) makes it silent.
+- All four drop a span stored twice (`LIMIT 1 BY TraceId, SpanId`). ClickHouse 24.4:
+  `JSONExtractKeysAndValuesRaw`, `JSONExtractKeys`, `arrayFold`, `argMax` over tuples; the e2e run
+  used 24.4.1.
+- Test: `python3 translations/openlit/tests/run_otel_batch_i_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
+
+## OTEL-J queries (filtered or refused responses, failed model calls)
+
+Two queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). Both are active.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `repeated_filtered_responses` | [`repeated_filtered_responses.sql`](repeated_filtered_responses.sql) | no |
+| `repeated_model_call_failures` | [`repeated_model_call_failures.sql`](repeated_model_call_failures.sql) | no |
+
+- Both follow `truncation_loop`: inference spans per trace, an inference span inside another
+  skipped, `LIMIT 1 BY TraceId, SpanId`, agent ids from the nearest ancestor for the evidence.
+- `repeated_filtered_responses` parses `gen_ai.response.finish_reasons` (JSON text, a bare value or
+  a comma list), lower-cases it and counts spans with a reason in `filter_reasons`.
+- `repeated_model_call_failures` counts spans with status ERROR or `error.type`, drops those matching
+  `ignore_pattern`, and classes each with `arrayFirst` over `failure_classes`, an array of
+  (class, pattern) tuples; `recovered` compares the last successful call with the last failure.
+- Test: `python3 translations/openlit/tests/run_otel_batch_j_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
+
+## OTEL-K queries (usage over a limit, slow tool calls and runs, many different tool calls)
+
+Three queries, one SQL file each. Rule files are in [`../../rules/`](../../rules/). All three are
+active.
+
+| Rule | Query | Shadow |
+|---|---|---|
+| `run_usage_over_limit` | [`run_usage_over_limit.sql`](run_usage_over_limit.sql) | no |
+| `slow_tool_or_run` | [`slow_tool_or_run.sql`](slow_tool_or_run.sql) | no |
+| `tool_call_volume_high` | [`tool_call_volume_high.sql`](tool_call_volume_high.sql) | no |
+
+- `run_usage_over_limit` follows `truncation_loop`: inference spans (and embeddings) per trace, an
+  inference span inside another skipped, `LIMIT 1 BY TraceId, SpanId`. It sums input and output
+  tokens (the deprecated `prompt_tokens` / `completion_tokens` when the current names are absent) and
+  `gen_ai.usage.cost` for spans in `cost_currency` or with no currency; `over` names the limit passed.
+- `slow_tool_or_run` reads spans that ended inside the lookback (`Timestamp` + `Duration`), whenever
+  they started, up to `longest_span_s` earlier; only traces holding a span at least as long as the
+  smallest limit are read in full. Tool calls are grouped as in the OTEL-I queries (the outermost
+  span of the same tool is the call). It returns one row per slow call (`kind` tool) or run (`kind`
+  run).
+- `tool_call_volume_high` groups tool calls the same way, per trace and agent, and counts distinct
+  (tool name, arguments) keys, a call with no arguments recorded being distinct; traces with a span
+  matching `ceiling_error_pattern` (step_ceiling's) are left out. `top_tools` gives the five most
+  called tools.
+- Test: `python3 translations/openlit/tests/run_otel_batch_k_queries.py`, cases grouped by the
+  reviewer questions that apply to each rule; parameter variants; both analyzers.
 
 ## OTL-124 queries (agent output display)
 

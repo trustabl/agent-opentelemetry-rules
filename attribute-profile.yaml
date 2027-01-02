@@ -986,7 +986,8 @@ otel_batch_b_standard_names:
     purpose: >
       Why each generation stopped. interrupted means the caller closed the stream, error that
       generation failed, length and content_filter that it was cut short. Read by
-      cut_short_generation_answered.
+      cut_short_generation_answered, and (compared without case, so each provider's spelling counts)
+      by truncation_loop and empty_model_response.
   - name: gen_ai.operation.name
     on_span: any
     type: string
@@ -1036,3 +1037,274 @@ otel_batch_b_standard_names:
     on_span: any
     type: the span's own fields, read as the pseudo attributes span.name and span.kind
     purpose: credential_in_span_identity reads the name; tool_egress_internal_address needs the kind to be client.
+
+# ============================================================
+# OTEL-D: model response rules (truncation_loop, empty_model_response)
+# ============================================================
+# Standard OpenTelemetry names, used as the conventions define them (semantic-conventions-genai,
+# model/gen-ai/registry.yaml at commit 56cac97c800e7b669d0328098cf036583083690d). None is a trustabl.*
+# label and nothing is added to the labels spec; the instrumentation writes them, not the labels SDK.
+# gen_ai.response.finish_reasons and gen_ai.operation.name are listed under otel_batch_b_standard_names.
+otel_d_standard_names:
+  - name: gen_ai.usage.output_tokens
+    on_span: inference (chat, text_completion, generate_content)
+    type: int (development)
+    source: semantic-conventions-genai registry, commit 56cac97c
+    purpose: >
+      Total output tokens across all modalities, reasoning tokens included. Read by
+      empty_model_response (0 with a normal stop). A missing value is not 0.
+  - name: gen_ai.request.max_tokens
+    on_span: inference
+    type: int (development)
+    source: semantic-conventions-genai registry, commit 56cac97c
+    purpose: The output limit the request asked for. Evidence only, in truncation_loop.
+  - name: gen_ai.request.model
+    on_span: inference
+    type: string
+    purpose: The model the request named. Evidence only, in truncation_loop and empty_model_response.
+
+# ============================================================
+# OTEL-E: context_bloat, cascading_tool_failure, early_tool_failure, repeated_credential_reads,
+# skill_digest_unverified
+# ============================================================
+# gen_ai.usage.input_tokens, error.type, gen_ai.tool.name, trustabl.constraint.data_class and
+# trustabl.constraint.decision are listed above and read as defined there. New here: gen_ai.agent.id
+# (standard) and the ACS-Trace names on the acs.skill.load span (OWASP Agent Control Standard,
+# docs/spec/trace/events.md at commit 394d6c07258b5fc0e62479863291797bf3b399bc). The acs.* names are
+# neither OpenTelemetry conventions nor trustabl.* keys; nothing is added to the labels spec.
+otel_e_names:
+  - name: gen_ai.agent.id
+    on_span: invoke_agent, inference, execute_tool
+    type: string
+    purpose: >
+      Groups one agent's spans in context_bloat and cascading_tool_failure, taken from the span or
+      its nearest ancestor that has it; evidence elsewhere. OpenLIT 1.45.1's OpenAI Agents
+      instrumentation writes it on each agent run's invoke_agent span only, not on chat or tool
+      spans, as a Python object id that is new for every run (not a stable agent identity).
+  - name: acs.skill.digest_verified
+    on_span: acs.skill.load
+    type: boolean (optional in ACS-Trace); OpenLIT's receiver stores it as 'true' or 'false'
+    purpose: skill_digest_unverified fires when it is false.
+  - name: acs.skill.id
+    on_span: acs.skill.load
+    type: string
+    purpose: Evidence (with acs.skill.digest.algorithm, acs.skill.digest.value, acs.skill.load_trigger,
+      acs.skill.load_path, acs.skill.registration_ref, acs.session.id).
+
+otel_f_names:
+  - name: gen_ai.request.model
+    on_span: inference
+    type: string
+    purpose: served_model_mismatch compares it with gen_ai.response.model, both reduced to a model family.
+  - name: gen_ai.response.model
+    on_span: inference
+    type: string (Recommended)
+    purpose: >
+      served_model_mismatch fires when its family differs from the requested model's. OpenLIT 1.45.1
+      writes the model the provider names in its reply (gpt-4o-2024-08-06 for a request to gpt-4o),
+      for OpenAI and Anthropic; the Anthropic SDK's own span writes both models too.
+  - name: gen_ai.provider.name
+    on_span: inference
+    type: string
+    purpose: Evidence in served_model_mismatch (gen_ai.system when it is empty).
+  - name: gen_ai.agent.name
+    on_span: invoke_agent
+    type: string
+    purpose: >
+      The agent in delegation_loop (gen_ai.agent.id when no name is written). OpenLIT 1.45.1 writes
+      it on each agent run's invoke_agent span and on the "invoke_agent <target>" span of a handoff.
+
+# ============================================================
+# OTEL-G: step_ceiling, unknown_tool_requested, malformed_tool_arguments, oversized_tool_arguments
+# ============================================================
+# Standard OpenTelemetry GenAI names read as they are, plus two of OpenLIT's own; no trustabl.*
+# name is added. What OpenLIT 1.45.1 writes was checked on real spans (tests/e2e).
+otel_g_names:
+  - name: gen_ai.output.messages
+    on_span: inference
+    type: string (JSON array of messages with parts; Opt-In, written only with content capture)
+    purpose: >
+      The model's reply. unknown_tool_requested reads the names of its tool_call parts;
+      malformed_tool_arguments and oversized_tool_arguments read their arguments; step_ceiling reads
+      whether the last reply asked for tools. OpenLIT 1.45.1 keeps arguments it cannot parse as
+      {"raw": "<text>"}, and on the Responses API path keeps only the reply's last function_call.
+  - name: gen_ai.tool.definitions
+    on_span: invoke_agent, inference
+    type: string (JSON array; Opt-In)
+    purpose: >
+      The tools offered, in unknown_tool_requested. OpenLIT 1.45.1 writes it, names only and at most
+      20, on the agent's invoke_agent span with content capture on; for a raw OpenAI call it goes in a
+      log event, not on the span. Other instrumentations write it on the inference span.
+  - name: gen_ai.agent.handoffs
+    on_span: invoke_agent
+    type: string (JSON array of agent names; OpenLIT's own, at most 20)
+    purpose: Handoff targets, offered as tools in unknown_tool_requested (transfer_to_<name> in the OpenAI Agents SDK).
+  - name: gen_ai.tool.name
+    on_span: inference
+    type: string (OpenLIT's own use on an inference span, the requested tool names joined with a comma)
+    purpose: The requested names in unknown_tool_requested when gen_ai.output.messages is not written.
+  - name: error.type
+    on_span: any
+    type: string
+    purpose: >
+      step_ceiling reads a step-limit error ("Max turns exceeded", GraphRecursionError);
+      unknown_tool_requested reads "Tool not found". The OpenAI Agents SDK writes both, with or
+      without content capture.
+  - name: gen_ai.response.finish_reasons
+    on_span: inference
+    type: string[] (arrives as JSON text)
+    purpose: >
+      step_ceiling: whether the last call asked for tools (tool_calls, tool_use, tool_call,
+      function_call). OpenLIT 1.45.1 writes "completed" for every Responses API reply. Evidence in
+      malformed_tool_arguments (length: the reply was cut off mid-call).
+
+# ============================================================
+# OTEL-H: handoff_failed, destructive_command_in_tool_call, tool_result_requests_credentials,
+# side_effect_repeated_after_success, oversized_tool_result
+# ============================================================
+# Standard OpenTelemetry GenAI names, one of OpenLIT's own, and existing trustabl.* labels; no new
+# name is added. What OpenLIT 1.45.1 writes was checked on real spans (tests/e2e).
+otel_h_names:
+  - name: gen_ai.agent.source
+    on_span: invoke_agent (OpenLIT's handoff span)
+    type: string (OpenLIT's own; the agent handing off)
+    purpose: >
+      Marks a handoff span in handoff_failed. OpenLIT 1.45.1 writes it, with gen_ai.agent.name set to
+      the target and no gen_ai.agent.id, on the span the OpenAI Agents SDK opens for a handoff. When
+      the handoff fails before a target is chosen, the span is named "invoke_agent unknown" and has
+      no gen_ai.agent.name.
+  - name: gen_ai.tool.call.result
+    on_span: execute_tool
+    type: string (Opt-In, written only with content capture)
+    purpose: >
+      tool_result_requests_credentials reads its text; oversized_tool_result its length; handoff_failed
+      a blank result from a handoff tool.
+  - name: gen_ai.tool.call.arguments
+    on_span: execute_tool
+    type: string (Opt-In; the framework's own format)
+    purpose: >
+      destructive_command_in_tool_call matches commands in it (no JSON needed);
+      side_effect_repeated_after_success compares it when trustabl.tool.input_fp is absent.
+  - name: trustabl.tool.side_effect
+    on_span: execute_tool
+    type: enum (pure, read, write, irreversible; defined above)
+    purpose: >
+      side_effect_repeated_after_success reads write and irreversible calls. On real OpenLIT data, a
+      label set from inside the tool function (on the current span) lands on OpenLIT's execute_tool
+      span.
+
+otel_i_names:
+  - name: gen_ai.tool.call.result
+    on_span: execute_tool
+    type: string (Opt-In, written only with content capture)
+    purpose: >
+      soft_tool_failure_answered reads whether it reports a failure (isError, success or ok false, an
+      error envelope, "Error:" text); empty_tool_result_answered whether it is empty;
+      next_page_not_fetched whether it points to a next page.
+  - name: mcp.method.name
+    on_span: MCP client span (the MCP semantic conventions; the MCP Python SDK's own span)
+    type: string (tools/call)
+    purpose: >
+      soft_tool_failure_answered reads tools/call spans that are not execute_tool spans. With the MCP
+      Python SDK 2.x the SDK's span sets error.type = tool_error when a tool result has isError.
+  - name: mcp.operation.name
+    on_span: OpenLIT's MCP span ("mcp tools/call")
+    type: string (OpenLIT's own; tools_call)
+    purpose: >
+      Marks OpenLIT's MCP tool-call span in soft_tool_failure_answered. OpenLIT 1.45.1 sets no error
+      status on it when the MCP Python SDK 2.x returns is_error (it checks isError), so the rule reads
+      mcp.response.payload.
+  - name: mcp.request.payload
+    on_span: OpenLIT's MCP span
+    type: string (OpenLIT's own; JSON with params.args[0] = the tool name)
+    purpose: soft_tool_failure_answered takes the tool name from it.
+  - name: mcp.response.payload
+    on_span: OpenLIT's MCP span
+    type: string (OpenLIT's own; JSON with is_error)
+    purpose: soft_tool_failure_answered reads is_error from it.
+  - name: trustabl.tool.error_class
+    on_span: execute_tool
+    type: enum (timeout, 4xx, 5xx, empty, schema, auth; defined above)
+    purpose: >
+      soft_tool_failure_answered reads any value but empty as a failure; empty_tool_result_answered
+      reads empty; side_effect_retried_after_unknown_outcome reads timeout and 5xx as an unknown
+      outcome. On real OpenLIT data the OpenAI Agents SDK's tool failures carry the same error.type
+      whatever the cause, so this label is how the cause reaches the trace.
+  - name: trustabl.tool.side_effect
+    on_span: execute_tool
+    type: enum (pure, read, write, irreversible; defined above)
+    purpose: >
+      side_effect_retried_after_unknown_outcome reads write and irreversible calls, and read or pure
+      calls between a failure and its retry as state checks; empty_tool_result_answered never reads a
+      write as empty, and reads a blank result as empty only from a read or pure call.
+  - name: trustabl.exit_reason
+    on_span: invoke_agent (root)
+    type: string (defined above)
+    purpose: >
+      soft_tool_failure_answered, empty_tool_result_answered and next_page_not_fetched read a run as
+      answered only when it is absent or final_answer.
+
+otel_j_names:
+  - name: gen_ai.response.finish_reasons
+    on_span: inference (chat, text_completion, generate_content)
+    type: string[] (JSON text in OpenLIT's ClickHouse map)
+    purpose: >
+      repeated_filtered_responses counts filter and refusal reasons (content_filter, refusal, SAFETY,
+      guardrail_intervened, ...), compared without case. On real OpenLIT data the provider's value is
+      written as it comes.
+  - name: error.type
+    on_span: inference
+    type: string
+    purpose: >
+      repeated_model_call_failures counts failed model calls and classes them by error.type and the
+      status message. On real OpenLIT data error.type is the SDK's exception class (RateLimitError,
+      APIConnectionError, OverloadedError).
+
+otel_k_names:
+  - name: gen_ai.usage.input_tokens
+    on_span: inference (chat, text_completion, generate_content, embeddings)
+    type: int
+    purpose: >
+      run_usage_over_limit adds it up per run. On real OpenLIT data it is written on OpenLIT's chat
+      span and on the Anthropic SDK's own span inside it (the same tokens, read once), not on agent
+      spans.
+  - name: gen_ai.usage.output_tokens
+    on_span: inference
+    type: int
+    purpose: run_usage_over_limit adds it up per run.
+  - name: gen_ai.usage.prompt_tokens
+    on_span: inference
+    type: int (deprecated spelling of gen_ai.usage.input_tokens)
+    purpose: run_usage_over_limit reads it when gen_ai.usage.input_tokens is absent (older producers).
+  - name: gen_ai.usage.completion_tokens
+    on_span: inference
+    type: int (deprecated spelling of gen_ai.usage.output_tokens)
+    purpose: run_usage_over_limit reads it when gen_ai.usage.output_tokens is absent (older producers).
+  - name: gen_ai.usage.cost
+    on_span: inference (OpenLIT's chat span)
+    type: double (OpenLIT vendor name, listed above)
+    purpose: >
+      run_usage_over_limit adds it up per run, in cost_currency. On real OpenLIT data it is OpenLIT's
+      price for the requested model; a model missing from its price table costs 0.
+  - name: gen_ai.usage.cost.currency
+    on_span: inference (OpenLIT's chat span)
+    type: string (OpenLIT vendor name, listed above)
+    purpose: run_usage_over_limit sums only spans in cost_currency or with none.
+  - name: gen_ai.tool.call.arguments
+    on_span: execute_tool
+    type: string (Opt-In; the framework's own format)
+    purpose: >
+      tool_call_volume_high tells calls apart by tool name and this text. On real OpenLIT data it is
+      not written with content capture off, so every call counts as distinct.
+  - name: mcp.request.payload
+    on_span: MCP tools/call span
+    type: string (OpenLIT's own; JSON)
+    purpose: >
+      tool_call_volume_high and slow_tool_or_run take an MCP call's tool name from it, and
+      tool_call_volume_high its arguments (params.arguments).
+  - name: error.type
+    on_span: any
+    type: string
+    purpose: >
+      tool_call_volume_high skips a trace whose span carries a step-limit error (as step_ceiling
+      reads it); slow_tool_or_run reports a slow span with it as failed.

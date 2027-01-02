@@ -1,0 +1,94 @@
+# trustabl.run_usage_over_limit
+#
+# Runtime rule. DATA, not code. Shape in ../rule-ir-schema.yaml.
+#
+# Why. Every model call costs tokens and money, and an agent decides for itself how many calls to
+# make. A run that loops, re-reads large documents or fans out can spend in one request what a
+# thousand normal runs spend, and nothing fails: the bill is the first sign. The budget rules
+# (write_after_budget_stop, budget_closest_cap_low_completion) need Trustabl budget labels from the
+# app. This rule needs none: it adds up the tokens, and OpenLIT's cost estimate, that the trace
+# already carries, and reports a run that passed a fixed limit.
+#
+# Source (idea only, no text copied): OWASP Top 10 for LLM Applications 2025, LLM10:2025 Unbounded
+# Consumption (genai.owasp.org/llmrisk/llm102025-unbounded-consumption/): uncontrolled inference
+# leads to economic loss ("Denial of Wallet" under pay-per-use pricing); its mitigations include
+# managing resource allocation so no single request consumes too much, and monitoring resource
+# use for unusual patterns. AWS Well-Architected Generative AI Lens, GENCOST05-BP01 "Create stopping
+# conditions to control long-running workflows": agentic workflows can run long and add cost, and
+# the desired outcome is that an agent's maximum cost can be predicted. The rule itself (a per-run
+# token and cost limit read from the trace) is ours.
+#
+# Fires on a run (trace) whose model calls (chat, text_completion, generate_content, embeddings)
+# together used at least max_run_tokens tokens (input plus output), or cost at least max_run_cost in
+# cost_currency. 0 turns either limit off. The row says which limit was passed.
+#
+# Names. gen_ai.usage.input_tokens and gen_ai.usage.output_tokens are standard OpenTelemetry names
+# (their deprecated spellings gen_ai.usage.prompt_tokens and gen_ai.usage.completion_tokens are read
+# when the current one is absent). gen_ai.usage.cost and gen_ai.usage.cost.currency are OpenLIT
+# vendor names, already in attribute-profile.yaml for cost_currency_inconsistent: the cost limit
+# works only where a producer writes a cost. Evidence adds gen_ai.request.model and gen_ai.agent.id.
+# No trustabl.* key is added and the labels spec is not touched.
+#
+# Not a duplicate. context_bloat reads how one agent's prompt grows, not the total;
+# usage_breakdown_exceeds_total checks one span's token arithmetic; cost_currency_inconsistent reads
+# mixed currencies; write_after_budget_stop and the budget rules read budget labels. This rule sums
+# a whole run's usage against a fixed limit.
+#
+# Limits.
+#   - Static limits. The defaults (1,000,000 tokens, 10 USD) are far above an ordinary run; set them
+#     to what one run of your agent should never reach. A per-agent or per-user budget needs the
+#     budget labels and their rules.
+#   - Tokens are input_tokens as written (the convention says they SHOULD include cached tokens,
+#     which are billed at a discount) plus output_tokens (which include reasoning tokens). A call
+#     with no token counts (common for streamed replies) adds nothing; the row counts such calls.
+#   - Cost is OpenLIT's estimate from its pricing table; a model missing from it costs 0. Only spans
+#     in cost_currency, or with no currency (OpenLIT's prices are USD), are summed; other currencies
+#     are listed, not converted.
+#   - One call counts once: a row that repeats a span already read is dropped, and an inference span
+#     inside another (the Anthropic SDK's own span inside OpenLIT's, which reports the same tokens)
+#     is skipped.
+#   - A run is a trace. The OpenLIT query reads the spans inside its lookback; a run longer than the
+#     lookback is judged on its recent calls (raise lookback_s for long runs). Each evaluation
+#     re-reads the window: dedupe by trace id.
+#   - Content capture off: token counts and cost are written either way.
+
+id: trustabl.run_usage_over_limit
+title: One run used more tokens or cost more than the set limit
+severity: medium
+fix_class: agent.cap_run_usage
+
+params:
+  max_run_tokens:
+    default: 1000000
+    description: Input plus output tokens in one run that fire (0 turns the token limit off).
+  max_run_cost:
+    default: 10
+    description: Cost in one run that fires, in cost_currency (0 turns the cost limit off).
+  cost_currency:
+    default: USD
+    description: The currency of max_run_cost; spans with no currency count as this one.
+
+when:
+  span: inference          # chat, text_completion, generate_content, embeddings
+  window: per_trace_id
+  condition:
+    any:
+      - sum_where:
+          skip_nested_in_same_span_type: true
+          fields: [gen_ai.usage.input_tokens, gen_ai.usage.output_tokens]
+          fallback_fields: [gen_ai.usage.prompt_tokens, gen_ai.usage.completion_tokens]
+        gte: max_run_tokens
+      - sum_where:
+          skip_nested_in_same_span_type: true
+          fields: [gen_ai.usage.cost]
+          only_when: {field: gen_ai.usage.cost.currency, in: [cost_currency, ""]}
+        gte: max_run_cost
+
+evidence:
+  - gen_ai.usage.input_tokens
+  - gen_ai.usage.output_tokens
+  - gen_ai.usage.cost
+  - gen_ai.request.model
+  - gen_ai.agent.id
+
+shadow: false
