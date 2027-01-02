@@ -659,6 +659,220 @@ in chdb with fire, silent and edge cases (`translations/openlit/tests/run_otel_b
 the tool_loop and no_progress cases in `run_core_queries.py` and `run_queries.py`). Not run against a
 live OpenLIT or a real SDK trace.
 
+## OTEL-D: model response rules
+
+Two rules on model responses. Both read only standard OpenTelemetry names
+(`gen_ai.response.finish_reasons`, `gen_ai.usage.output_tokens`); no `trustabl.*` key was added and
+the labels spec was not touched. Reasons and limits are in each rule header.
+
+| Rule | Severity | Fix class | Shadow |
+|---|---|---|---|
+| [`truncation_loop`](rules/truncation_loop.yaml) | medium | `agent.handle_truncated_generation` | no |
+| [`empty_model_response`](rules/empty_model_response.yaml) | high | `agent.handle_empty_generation` | no |
+
+- `truncation_loop`: two or more inference spans in one run (trace) whose finish reasons say the
+  output hit a token limit (`length`, `max_tokens`, `model_length`, `max_output_tokens`). Unlike
+  `cut_short_generation_answered`, it counts truncations anywhere in the run, whatever the outcome,
+  and only output-limit reasons.
+- `empty_model_response`: an inference span with a normal stop (`stop`, `end_turn`, `stop_sequence`,
+  `complete`) and `gen_ai.usage.output_tokens` of 0. A missing count is not 0, so streamed responses
+  without usage are silent.
+
+Finish reasons are compared without case and surrounding spaces, so each provider's spelling counts
+(comparing against OpenAI's strings alone would leave these rules unable to fire for Anthropic
+agents). That comparison is the new IR form `contains_any_casefold`; it and the
+general `count_where` and numeric `eq` forms are documented in `rule-ir-schema.yaml` under
+`otel_d_additions`. `cut_short_generation_answered` keeps its exact `contains_any`, so it still does
+not read `max_tokens`; changing that is left for a separate change. The OpenLIT queries were run in
+chdb 4.5.1 and 2.0.4 (ClickHouse 24.5.1) with fire, silent and edge cases, with both analyzers
+(`translations/openlit/tests/run_otel_batch_d_queries.py`), and end to end through OpenLIT's own
+ingest (see OTEL-E).
+
+## OTEL-E: run-shape, credential and skill rules
+
+Five rules; reasons and limits are in each header. None adds a `trustabl.*` key or touches the
+labels spec. Four are active;
+`skill_digest_unverified` is shadow until something emits `acs.skill.load`.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`context_bloat`](rules/context_bloat.yaml) | medium | `agent.prune_context` | `gen_ai.usage.input_tokens` | no |
+| [`cascading_tool_failure`](rules/cascading_tool_failure.yaml) | high | `agent.handle_tool_errors` | `error.type`, `gen_ai.tool.name` | no |
+| [`early_tool_failure`](rules/early_tool_failure.yaml) | medium | `agent.fix_setup` | `error.type` | no |
+| [`repeated_credential_reads`](rules/repeated_credential_reads.yaml) | medium | `policy.restrict_credential_access` | `trustabl.constraint.data_class` | no |
+| [`skill_digest_unverified`](rules/skill_digest_unverified.yaml) | high | `policy.pin_skill_digest` | `acs.skill.digest_verified` (OWASP ACS-Trace `acs.skill.load`) | yes |
+
+- `context_bloat`: one agent's input tokens grew at least 3x from its first to its last model call,
+  with at least 3 calls, a first call of 10+ tokens and a last of 2000+. A per-agent baseline would
+  need stored history and is not used.
+- `cascading_tool_failure`: one agent's tool calls end in 3+ failures across 2+ tools. Only the
+  trailing streak counts, so an agent that recovered is silent. Judged per agent: three sub-agents
+  that each failed once do not fire.
+- `early_tool_failure`: one of a finished run's first 2 tool calls failed (setup faults). An empty
+  early response is `empty_model_response`'s.
+- `repeated_credential_reads`: 3+ tool calls in a run whose Guard data class includes `credentials`.
+  It reads the spec's `trustabl.constraint.data_class`, not the proposed `trustabl.tool.data_class`,
+  so it is active wherever the ACS Guardian classifies calls.
+- `skill_digest_unverified` (shadow): an ACS-Trace `acs.skill.load` span with
+  `acs.skill.digest_verified` false. The attribute is an optional, framework-asserted hint in
+  ACS-Trace; a load without it is silent. Shadow because nothing emits `acs.skill.load` yet: the ACS
+  reference Guardian checks skill digests itself and writes no trace spans.
+
+Agent and duplicates. `context_bloat` and `cascading_tool_failure` group a trace's spans by agent,
+taking `gen_ai.agent.id` from the nearest ancestor that has one (OpenLIT writes it on the agent's
+`invoke_agent` span, not on its chat or tool spans). The five counting rules count one call once: a
+span stored twice (an exporter retry) is read once, and a span inside a span of the same type (an
+app's own `execute_tool` span inside OpenLIT's, the Anthropic SDK's chat span inside OpenLIT's) is
+skipped. Both came from review of PR #25.
+
+New IR forms (`first_last_ratio`, `trailing_streak`, `first_n`, `root_span_in_window`, `eq_casefold`,
+the `per_trace_id_and_agent_id` window, `skip_nested_in_same_span_type`) are in `rule-ir-schema.yaml` under `otel_e_additions`. Tested
+in chdb 4.5.1 and 2.0.4 with both analyzers (`translations/openlit/tests/run_otel_batch_e_queries.py`),
+and, with the two OTEL-D rules, end to end: OpenLIT's Python SDK against a scripted model server,
+through OpenLIT's own `otlp-receiver` built from source, into ClickHouse 24.4.1; each query hit
+exactly its expected scenarios (`translations/openlit/tests/e2e/`, not part of `run_all.py`). Not run
+against production traffic.
+
+## OTEL-F: served model, tool thrashing, delegation loop
+
+Three rules reading only standard OpenTelemetry names (no `trustabl.*` key; the labels spec is not
+touched). Two are active; `tool_thrashing` is shadow (recorded, not alerted) until its
+false-positive rate is known. Reasons and limits are in each rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`served_model_mismatch`](rules/served_model_mismatch.yaml) | medium | `provider.pin_model` | `gen_ai.request.model`, `gen_ai.response.model` | no |
+| [`tool_thrashing`](rules/tool_thrashing.yaml) | medium | `agent.cap_steps` | `gen_ai.tool.name` | yes |
+| [`delegation_loop`](rules/delegation_loop.yaml) | high | `agent.cap_delegation_depth` | `gen_ai.agent.name`, `gen_ai.agent.id` | no |
+
+- `served_model_mismatch`: a call answered by a different model than the one requested, after both
+  names are reduced to a model family so dated snapshots match (`gpt-4o` / `gpt-4o-2024-08-06`,
+  and Anthropic's `claude-opus-4-0` / `claude-opus-4-20250514`). Documented aliases no rule can
+  reduce are in `aliases` by default (`gpt-4-turbo-preview` / `gpt-4-0125-preview`); Azure
+  deployment names are added there. Catches router fallbacks and substitutions. A mid-run downgrade
+  the app makes itself, asking for a cheaper model, would need a model ranking and is not covered.
+- `tool_thrashing` (shadow): one agent's tool calls contain a cycle of 2 to 4 tool names, at least
+  two distinct, repeated 3 times back to back (a two-tool ping-pong over 6 calls).
+  Tool names only, so ordinary work trips it too (a coding agent reading and editing three
+  different files); comparing `trustabl.tool.input_fp` as well is the path to making it active.
+- `delegation_loop`: control goes round the same path more than once: an agent hands control to the
+  same agent again after it came back from downstream, 2 or more times in a run (a two-agent
+  ping-pong over five agent runs; four stay silent). A hub routing to different agents once
+  each, and an orchestrator calling the same worker again, are silent. Reads handoffs and agents
+  run as tools as OpenLIT records them. Agents are told apart by name, because OpenLIT writes a new
+  `gen_ai.agent.id` for every agent run.
+
+New IR forms (`fields_differ` with `normalize: model_family`, `repeating_cycle`,
+`repeated_delegations`) are in `rule-ir-schema.yaml` under `otel_f_additions`. Tested in chdb 4.5.1 and
+2.0.4 with both analyzers (`translations/openlit/tests/run_otel_batch_f_queries.py`), with mutation
+checks, and end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
+
+## OTEL-G: step ceiling, unknown tool, malformed and oversized tool arguments
+
+Four rules reading only standard OpenTelemetry names, plus two of OpenLIT's own
+(`gen_ai.agent.handoffs`, and `gen_ai.tool.name` on an inference span); no `trustabl.*` key, and the
+labels spec is not touched. Three are active; `oversized_tool_arguments` is shadow until the
+argument sizes in real use are known. Reasons and limits are in each rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`step_ceiling`](rules/step_ceiling.yaml) | high | `agent.review_step_limit` | `error.type`, status message, `gen_ai.response.finish_reasons`, `gen_ai.output.messages` | no |
+| [`unknown_tool_requested`](rules/unknown_tool_requested.yaml) | high | `agent.align_tool_list` | `gen_ai.output.messages`, `gen_ai.tool.definitions`, `gen_ai.agent.handoffs`, `error.type`, status message | no |
+| [`malformed_tool_arguments`](rules/malformed_tool_arguments.yaml) | medium | `agent.validate_tool_arguments` | `gen_ai.output.messages` | no |
+| [`oversized_tool_arguments`](rules/oversized_tool_arguments.yaml) | low | `tool.pass_by_reference` | `gen_ai.output.messages` | yes |
+
+- `step_ceiling`: an agent run stopped by its framework's step limit. Either a span carries an error
+  naming the limit (the OpenAI Agents SDK's "Max turns exceeded", LangGraph's recursion limit,
+  "iteration limit", "max steps"), or a finished run of 10 or more model calls ended on a reply that
+  still asked for tools (a limit that records no error). A long run that finished, and a run still
+  going, are silent.
+- `unknown_tool_requested`: the model asked for a tool the agent was not offered: its name is not in
+  the agent's tool definitions or handoffs, or the framework marked the turn "Tool not found" (which
+  needs no content capture). Handoff tools (`transfer_to_<agent>`) count as offered; a list of 20 or
+  more is not judged, since OpenLIT writes at most 20.
+- `malformed_tool_arguments`: the model wrote tool arguments that are not a JSON object, read from
+  its reply (OpenLIT keeps text it cannot parse as `{"raw": ...}`), not from tool spans, where
+  frameworks write arguments in their own formats.
+- `oversized_tool_arguments` (shadow): tool arguments of 16 KiB or more, or holding a base64 run of
+  1,024 characters or more. A `write_file` or upload tool does this by design; tune the limits per app.
+
+The three rules that read the model's reply need OpenLIT's content capture (on by default) and are
+silent without it. New IR forms (`tool_call_arguments`, `tool_not_offered`, `step_limit_reached`) are
+in `rule-ir-schema.yaml` under `otel_g_additions`. Tested in chdb 4.5.1 and 2.0.4 with both analyzers
+(`translations/openlit/tests/run_otel_batch_g_queries.py`), with mutation checks, and end to end
+through OpenLIT's own ingest, on Chat Completions and the Responses API (`translations/openlit/tests/e2e/`).
+
+## OTEL-H: handoffs, destructive commands, credential requests, repeated writes, large results
+
+Five rules reading standard OpenTelemetry names, one of OpenLIT's own (`gen_ai.agent.source`) and,
+for one rule, existing `trustabl.tool.*` labels; no name is added and the labels spec is not
+touched. Three are active; `tool_result_requests_credentials` and `oversized_tool_result` are shadow
+until their rates in real use are known. Reasons, sources and limits are in each rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`handoff_failed`](rules/handoff_failed.yaml) | medium | `agent.repair_handoff` | handoff spans (`gen_ai.agent.source`), status, `error.type`, the target's inference calls | no |
+| [`destructive_command_in_tool_call`](rules/destructive_command_in_tool_call.yaml) | high | `policy.require_approval` | `gen_ai.output.messages`, `gen_ai.tool.call.arguments` | no |
+| [`tool_result_requests_credentials`](rules/tool_result_requests_credentials.yaml) | high | `agent.treat_tool_output_as_untrusted` | `gen_ai.tool.call.result` | yes |
+| [`side_effect_repeated_after_success`](rules/side_effect_repeated_after_success.yaml) | high | `tool.add_idempotency_key` | `trustabl.tool.side_effect`, `trustabl.tool.input_fp`, status | no |
+| [`oversized_tool_result`](rules/oversized_tool_result.yaml) | low | `tool.paginate_or_summarize` | `gen_ai.tool.call.result` | yes |
+
+- `handoff_failed`: a handoff that errored ("Handoff invocation failed", "Multiple handoffs
+  requested"), never named its target, or whose target agent produced nothing (empty replies, or a
+  failed run). Tool-based handoffs (`transfer_to_<agent>`) are read too.
+- `destructive_command_in_tool_call`: `rm -rf`, force push, `git reset --hard`, `DROP TABLE`,
+  `terraform destroy` and similar in a tool call's arguments; `--force-with-lease`, `rm -r` and a
+  `DELETE` with a `WHERE` are not matched. The row says whether the command ran.
+- `tool_result_requests_credentials` (shadow): a tool result asking the agent to send an API key,
+  token, password or `.env` file. Negated warnings ("do not share your password") and sign-in form
+  labels ("Enter your password") are not matched; documentation pages that say "paste your API key"
+  are, which is why it is shadow.
+- `side_effect_repeated_after_success`: a call labelled write or irreversible that succeeded and was
+  made again with the same input in the same run (across agents). A retry after a failure is not
+  counted.
+- `oversized_tool_result` (shadow): a tool result of 32 KiB or more.
+
+New IR forms are in `rule-ir-schema.yaml` under `otel_h_additions`. Tested in chdb 4.5.1 and 2.0.4
+with both analyzers (`translations/openlit/tests/run_otel_batch_h_queries.py`), with mutation
+checks, and end to end through OpenLIT's own ingest (`translations/openlit/tests/e2e/`).
+
+## OTEL-I: tool failures the span does not show, empty results, unread pages, blind retries
+
+Four rules reading standard OpenTelemetry names, OpenLIT's MCP span fields and, where present,
+existing `trustabl.tool.*` labels and `trustabl.exit_reason`; no name is added and the labels spec is
+not touched. Two are active; `empty_tool_result_answered` and `next_page_not_fetched` are shadow
+until their rates in real use are known. The three "answered" rules read the end of a run from the
+trace itself (the root span and the last model call), so they work on plain OpenLIT data without
+labels; `trustabl.exit_reason` is honoured when it is there. Reasons, sources and limits are in each
+rule header.
+
+| Rule | Severity | Fix class | Reads | Shadow |
+|---|---|---|---|---|
+| [`soft_tool_failure_answered`](rules/soft_tool_failure_answered.yaml) | medium | `agent.handle_tool_errors` | `gen_ai.tool.call.result`, status, `trustabl.tool.error_class`, MCP `tools/call` spans | no |
+| [`empty_tool_result_answered`](rules/empty_tool_result_answered.yaml) | low | `agent.require_grounding` | `gen_ai.tool.call.result`, `trustabl.tool.error_class`, the answer's text | yes |
+| [`next_page_not_fetched`](rules/next_page_not_fetched.yaml) | low | `tool.follow_pagination` | `gen_ai.tool.call.result`, the answer's text | yes |
+| [`side_effect_retried_after_unknown_outcome`](rules/side_effect_retried_after_unknown_outcome.yaml) | high | `tool.add_idempotency_key` | `trustabl.tool.side_effect`, `trustabl.tool.input_fp`, `trustabl.tool.error_class`, `error.type`, status | no |
+
+- `soft_tool_failure_answered`: a tool call with no `error.type` that failed anyway (status ERROR,
+  an `error_class` label, or a result saying so: MCP `isError`, `success`/`ok` false, an error
+  envelope, "Error: ..." text), never redone successfully, followed by an answer. It covers what
+  `tool_error_result_answered` cannot see; one failure fires one of the two. On OpenLIT 1.45.1 with
+  the MCP Python SDK 2.x, a failed MCP call has no error status on OpenLIT's span; the rule reads the
+  payload.
+- `empty_tool_result_answered` (shadow): a lookup that returned an empty list (or `error_class =
+  empty`), never redone with results, followed by an answer that does not say nothing was found.
+- `next_page_not_fetched` (shadow): a result that said more pages exist (`has_more`,
+  `next_page_token`, `nextCursor`, `@odata.nextLink`, ...), the tool not called again, and an answer
+  that does not say the list is partial.
+- `side_effect_retried_after_unknown_outcome`: a labelled write that timed out or got a 5xx (so it
+  may have gone through) retried with no read-only lookup in between and no idempotency key. It
+  covers the blind spot `side_effect_repeated_after_success` states.
+
+New IR forms are in `rule-ir-schema.yaml` under `otel_i_additions`. Tested in chdb 4.5.1 and 2.0.4
+with both analyzers (`translations/openlit/tests/run_otel_batch_i_queries.py`), with mutation
+checks, and end to end through OpenLIT's own ingest, including an MCP server called through the MCP
+Python SDK (`translations/openlit/tests/e2e/`).
+
 ## Status
 
 v0.1, first slice. No translator tooling exists yet — every vendor translation
